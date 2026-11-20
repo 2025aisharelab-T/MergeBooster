@@ -337,23 +337,19 @@ namespace ExcelDiffAggregator
                 }
             }
 
+            // Excel busy ("try later") → retry for a while instead of failing every call at once
+            bool filterOn = ComMessageFilter.Register();
+
+            // With a preview the user may look at the list for minutes: the base is read now, Excel is closed
+            // during the preview, and a fresh Excel reopens the base only to write the approved cells
+            bool reopenForApply = opt.Preview != null;
+            DateTime baseStamp = System.IO.File.GetLastWriteTimeUtc(basePath);
+            long baseSize = new System.IO.FileInfo(basePath).Length;
+
             if (logger != null) logger("엑셀 애플리케이션 시작 중...");
             tracker.Report(1, "엑셀을 시작하는 중…", true);
-            Type excelType = Type.GetTypeFromProgID("Excel.Application");
-            if (excelType == null)
-            {
-                throw new Exception("Microsoft Excel이 이 컴퓨터에 설치되어 있지 않습니다.");
-            }
-
-            dynamic excel = Activator.CreateInstance(excelType);
-            try { excel.Visible = false; } catch {}
-            try { excel.DisplayAlerts = false; } catch {}
-            try { excel.ScreenUpdating = false; } catch {}
-            try { excel.EnableEvents = false; } catch {}
-            try { excel.AskToUpdateLinks = false; } catch {}
-            try { excel.AutomationSecurity = 3; } catch {}
-            try { excel.FeatureInstall = 0; } catch {}
-            try { excel.Calculation = -4135; } catch {}
+            ExcelSession session = ExcelSession.Start();
+            dynamic excel = session.App;
 
             dynamic wbBase = null;
             bool isFileSuccessfullySaved = false;
@@ -367,25 +363,23 @@ namespace ExcelDiffAggregator
                 tracker.Report(3, "원본 파일을 여는 중…", true);
                 try
                 {
-                    wbBase = OpenWorkbook(excel, basePath, false);
+                    wbBase = OpenWorkbook(excel, basePath, reopenForApply);
                 }
                 catch (Exception ex)
                 {
                     throw new Exception(string.Format("원본 엑셀 파일({0})을 열 수 없습니다. 파일 경로, 다른 프로그램 사용 여부, 보안/암호 보호 여부를 확인하세요.\n오류 상세: {1}", System.IO.Path.GetFileName(basePath), ex.Message), ex);
                 }
 
-                bool isBaseReadOnly = false;
-                try { isBaseReadOnly = (bool)wbBase.ReadOnly; } catch {}
-                if (isBaseReadOnly)
-                {
-                    throw new Exception(string.Format("원본 엑셀 파일({0})이 읽기 전용 모드로 열렸습니다.\n엑셀에서 해당 파일이 열려 있는지 확인하고 닫은 후 다시 시도하세요.", System.IO.Path.GetFileName(basePath)));
-                }
+                if (!reopenForApply) EnsureWritable(wbBase, basePath);
 
                 if (logger != null)
                 {
-                    logger(opt.FillEmptyOnly
-                        ? "🔒 원본 보호: 원본에 값·수식이 있는 칸, 머리글, 기준열은 바꾸지 않고 빈 칸만 채웁니다 (원본에 없는 행도 추가하지 않음)"
-                        : "✏️ 덮어쓰기: 수정본 값이 다르면 원본 칸을 바꾸고, 새 키는 행으로 추가합니다");
+                    if (!opt.FillEmptyOnly)
+                        logger("✏️ 덮어쓰기: 수정본 값이 다르면 원본 칸을 바꾸고, 새 키는 행으로 추가합니다");
+                    else if (opt.OverwriteValues)
+                        logger("✏️ 수정값 반영: 원본에 값이 있는 칸도 수정본 값으로 바꿉니다 (머리글·기준열·순번·수식 칸은 보호, 원본에 없는 행은 추가하지 않음)");
+                    else
+                        logger("🔒 원본 보호: 원본에 값·수식이 있는 칸, 머리글, 기준열은 바꾸지 않고 빈 칸만 채웁니다 (샘플값이 남은 행은 바꿈, 원본에 없는 행은 추가하지 않음)");
                     if (opt.UseKeyMatching)
                         logger(string.Format("🔑 키 열 기준 행 매칭: [{0}] ({1}) · 열은 머리글 이름으로 맞춤", opt.KeyColumns.Trim(), opt.HeaderRow > 0 ? "머리글 " + opt.HeaderRow + "행" : "머리글 행 자동"));
                     else if (opt.AutoLayout)
@@ -396,8 +390,8 @@ namespace ExcelDiffAggregator
                     if (opt.HasCompareRules) logger("📏 비교 규칙: " + CompareRules.Describe(opt));
                 }
                 DebugLog.Write("DEBUG", "비교 규칙: " + CompareRules.Describe(opt));
-                DebugLog.Write("DEBUG", string.Format("병합 옵션: 키='{0}' 머리글행={1} 수식보호={2} 미리보기={3} 보고서={4} 정책={5} 원본보호={6} 자동인식={7}",
-                    opt.KeyColumns, opt.HeaderRow, opt.ProtectFormulas, opt.Preview != null, opt.CreateReport, opt.ConflictPolicy, opt.FillEmptyOnly, opt.AutoLayout));
+                DebugLog.Write("DEBUG", string.Format("병합 옵션: 키='{0}' 머리글행={1} 수식보호={2} 미리보기={3} 보고서={4} 정책={5} 원본보호={6} 자동인식={7} 수정값반영={8} 재시도필터={9}",
+                    opt.KeyColumns, opt.HeaderRow, opt.ProtectFormulas, opt.Preview != null, opt.CreateReport, opt.ConflictPolicy, opt.FillEmptyOnly, opt.AutoLayout, opt.OverwriteValues, filterOn));
 
                 List<string> targetSheetNames = ResolveTargetSheets(wbBase, opt.SheetName);
                 bool isAutoAllSheets = IsAutoAllSheets(opt.SheetName);
@@ -431,6 +425,7 @@ namespace ExcelDiffAggregator
                         }
                         catch (Exception ex)
                         {
+                            if (ExcelSession.IsFatal(ex)) throw new ExcelLostException("Excel과의 연결이 끊겨 수정본을 읽지 못했습니다. 원본은 바뀌지 않았습니다. 다시 실행해 주세요.", ex);
                             if (logger != null) logger(string.Format("  ❌ 수정본 파일({0}) 열기 실패: {1}", modFileName, ex.Message));
                             continue;
                         }
@@ -453,16 +448,12 @@ namespace ExcelDiffAggregator
                             SheetState st = GetSheetState(states, wbBase, sName, opt, logger);
                             if (st == null) continue;
 
-                            dynamic wsMod = null;
-                            try
+                            dynamic wsMod = FindModSheet(wbMod, sName, st, targetSheetNames.Count == 1, modFileName, logger);
+                            if ((object)wsMod == null)
                             {
-                                wsMod = wbMod.Worksheets[sName];
-                            }
-                            catch
-                            {
-                                if (logger != null && isAutoAllSheets)
+                                if (logger != null)
                                 {
-                                    logger(string.Format("    ⚠️ 수정본({0})에 시트 [{1}]가 존재하지 않아 스킵합니다.", modFileName, sName));
+                                    logger(string.Format("    ⚠️ 수정본({0})에서 시트 [{1}]와 맞는 시트를 찾지 못해 스킵합니다. (이름·머리글이 모두 다름)", modFileName, sName));
                                 }
                                 continue;
                             }
@@ -514,6 +505,7 @@ namespace ExcelDiffAggregator
                     result.Layouts.Add(string.Format("[{0}] {1}", sst.Name, sst.LayoutText));
                     result.RuleSameCells += sst.RuleSame;
                     result.ExcludedColumnCells += sst.ExcludedSkipped;
+                    result.SampleRows += sst.SampleRows.Count;
                 }
                 LogPlanSummary(result, logger);
                 if (logger != null && (result.RuleSameCells > 0 || result.ExcludedColumnCells > 0))
@@ -546,6 +538,18 @@ namespace ExcelDiffAggregator
                         }
                         it.Sheet = ps;
                     }
+
+                    // Nothing needs Excel while the user decides: closing it now means a long look at the list
+                    // (or the user opening other workbooks meanwhile) can no longer break the merge
+                    if (reopenForApply)
+                    {
+                        CloseWorkbook(ref wbBase);
+                        session.Shutdown();
+                        session = null;
+                        excel = null;
+                        DebugLog.Write("DEBUG", "미리보기 동안 Excel 종료 (승인 후 다시 열어 반영)");
+                    }
+
                     bool approved;
                     try
                     {
@@ -568,9 +572,7 @@ namespace ExcelDiffAggregator
                         DebugLog.Write("DEBUG", "미리보기에서 취소 → 원본 저장 안 함");
                         if (logger != null) logger("⏹️ 미리보기에서 취소했습니다. 원본은 바뀌지 않았습니다.");
 
-                        try { wbBase.Close(false); } catch {}
-                        try { Marshal.ReleaseComObject((object)wbBase); } catch {}
-                        wbBase = null;
+                        CloseWorkbook(ref wbBase);
 
                         // Nothing changed, so this run's backup is just a duplicate of the original
                         if (result.BackupPath != null)
@@ -624,11 +626,33 @@ namespace ExcelDiffAggregator
                 int total = cellOrder.Count;
                 int done = 0;
                 HashSet<string> newRowIds = new HashSet<string>();
+
+                // Excel was closed for the preview: reopen the base, but only if nobody touched it meanwhile
+                if (total > 0 && session == null)
+                {
+                    if (IsFileLocked(basePath))
+                    {
+                        throw new Exception(string.Format("미리보기 동안 원본 파일({0})이 Excel 등에서 열렸습니다.\n원본은 바뀌지 않았습니다. 파일을 닫고 다시 실행해 주세요.", System.IO.Path.GetFileName(basePath)));
+                    }
+                    if (System.IO.File.GetLastWriteTimeUtc(basePath) != baseStamp || new System.IO.FileInfo(basePath).Length != baseSize)
+                    {
+                        throw new Exception(string.Format("분석한 뒤 원본 파일({0})이 다른 곳에서 저장되어 바뀌었습니다.\n바뀐 원본 기준으로 다시 분석해야 하므로 반영하지 않았습니다. 다시 실행해 주세요.", System.IO.Path.GetFileName(basePath)));
+                    }
+                    if (logger != null) logger("엑셀을 다시 시작해 원본을 엽니다...");
+                    tracker.Report(ApplyStart, "원본을 다시 여는 중…", true);
+                    session = ExcelSession.Start();
+                    excel = session.App;
+                    wbBase = OpenWorkbook(excel, basePath, false);
+                    EnsureWritable(wbBase, basePath);
+                }
+
                 if (logger != null) logger(string.Format("[STEP 2] 승인된 {0}개 칸을 원본에 반영합니다...", total));
                 tracker.Report(ApplyStart, string.Format("원본에 반영 중 · 총 {0:N0}칸", total), true);
 
-                foreach (string key in cellOrder)
+                int consecutiveFails = 0, loggedFails = 0;
+                for (int ci = 0; ci < cellOrder.Count; ci++)
                 {
+                    string key = cellOrder[ci];
                     ChangeItem it = finalByCell[key];
                     SheetState st = states[it.SheetName];
                     dynamic cell = null;
@@ -641,8 +665,9 @@ namespace ExcelDiffAggregator
                         }
                         cell = st.Ws.Cells[it.Row, it.Col];
 
-                        // Last guard right before writing: the live cell must still be empty and not hidden inside a merge
-                        string refusal = opt.FillEmptyOnly ? LiveCellRefusal(cell, it.Row, it.Col) : null;
+                        // Last guard right before writing: the live cell must still hold what was analysed,
+                        // be empty unless replacing was allowed, and not be hidden inside a merge
+                        string refusal = opt.FillEmptyOnly ? LiveCellRefusal(cell, it.Row, it.Col, st, it) : null;
                         if (refusal != null)
                         {
                             it.Status = ChangeStatus.BaseProtected;
@@ -677,14 +702,42 @@ namespace ExcelDiffAggregator
 
                         it.Status = ChangeStatus.Applied;
                         result.AppliedCells++;
+                        consecutiveFails = 0;
                         if (it.Kind == ChangeKind.NewRow) newRowIds.Add(it.SheetName + "!" + it.Row);
                     }
                     catch (Exception exCell)
                     {
                         it.Status = ChangeStatus.Failed;
                         it.Note = exCell.Message;
-                        if (logger != null) logger(string.Format("    ⚠️ 셀 [{0}!{1}] 변경 예외: {2}", it.SheetName, it.Address, exCell.Message));
-                        DebugLog.Error(string.Format("셀 변경 예외 [{0}] 파일={1}", it.CellKey, it.FileName), exCell);
+                        consecutiveFails++;
+                        // Full details for the first few only; a broken Excel would otherwise flood the log
+                        if (loggedFails < 3)
+                        {
+                            if (logger != null) logger(string.Format("    ⚠️ 셀 [{0}!{1}] 변경 예외: {2}", it.SheetName, it.Address, exCell.Message));
+                            DebugLog.Error(string.Format("셀 변경 예외 [{0}] 파일={1}", it.CellKey, it.FileName), exCell);
+                        }
+                        else
+                        {
+                            DebugLog.Write("DEBUG", string.Format("셀 변경 예외 [{0}] {1}", it.CellKey, exCell.Message));
+                        }
+                        loggedFails++;
+
+                        // Excel gone or refusing past the retry window, or failing again and again: stop, do not save
+                        if (ExcelSession.IsFatal(exCell) || consecutiveFails >= 5)
+                        {
+                            for (int rest = ci + 1; rest < cellOrder.Count; rest++)
+                            {
+                                ChangeItem skipped = finalByCell[cellOrder[rest]];
+                                skipped.Status = ChangeStatus.Failed;
+                                skipped.Note = "Excel 연결이 끊겨 반영하지 않음";
+                            }
+                            result.ExcelLost = true;
+                            if (logger != null) logger(string.Format("  ❌ Excel 연결이 끊겨 반영을 멈췄습니다 ({0}/{1}칸 진행). 원본은 저장하지 않습니다.", done, total));
+                            throw new ExcelLostException(
+                                "Excel과의 연결이 끊겨 반영을 멈췄습니다.\n원본은 저장하지 않았으므로 바뀌지 않았습니다.\n\n" +
+                                "취합하는 동안 다른 엑셀 파일을 열거나 닫았다면 끝난 뒤에 해 주세요. 다시 실행하면 처음부터 정상 반영됩니다.\n\n" +
+                                "상세: " + exCell.Message, exCell);
+                        }
                     }
                     finally
                     {
@@ -726,6 +779,14 @@ namespace ExcelDiffAggregator
                 string tempCopyPath = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(basePath), "temp_agg_save_" + Guid.NewGuid().ToString("N") + ".xlsx");
                 bool savedViaCopy = false;
 
+                int failedCells = 0;
+                foreach (ChangeItem fi in finalByCell.Values) if (fi.Status == ChangeStatus.Failed) failedCells++;
+
+                if (result.AppliedCells == 0 && failedCells > 0)
+                {
+                    // Every write failed: that is a failure, not "nothing to do"
+                    throw new Exception(string.Format("반영하려던 {0}칸이 모두 실패해 원본을 저장하지 않았습니다. 원본은 바뀌지 않았습니다.\n로그의 첫 번째 '변경 예외'를 확인해 주세요.", failedCells));
+                }
                 if (result.AppliedCells == 0)
                 {
                     if (logger != null) logger("[STEP 3] 반영된 칸이 없어 원본을 저장하지 않습니다.");
@@ -779,6 +840,12 @@ namespace ExcelDiffAggregator
                     tracker.Report(WorkStart + WorkSpan + 1, "변경 내역 보고서를 만드는 중…", true);
                     try
                     {
+                        if (session == null)
+                        {
+                            // Nothing was written after the preview, so Excel is still closed: start one for the report
+                            session = ExcelSession.Start();
+                            excel = session.App;
+                        }
                         result.ReportPath = WriteReport(excel, basePath, opt, result, logger);
                     }
                     catch (Exception exReport)
@@ -789,11 +856,11 @@ namespace ExcelDiffAggregator
                 }
 
                 if (logger != null) logger("[STEP 5] Excel 백그라운드 애플리케이션 정리 중...");
-                if ((object)excel != null)
+                excel = null;
+                if (session != null)
                 {
-                    try { excel.Quit(); } catch {}
-                    try { Marshal.ReleaseComObject((object)excel); } catch {}
-                    excel = null;
+                    session.Shutdown();
+                    session = null;
                 }
 
                 if (savedViaCopy && System.IO.File.Exists(tempCopyPath))
@@ -818,7 +885,12 @@ namespace ExcelDiffAggregator
                 }
 
                 result.Completed = true;
-                if (logger != null) logger("🎉 모든 엑셀 취합 및 저장 정상 완료!");
+                if (logger != null)
+                {
+                    logger(failedCells > 0
+                        ? string.Format("⚠️ 취합·저장은 끝났지만 {0}칸은 반영하지 못했습니다. 보고서에서 '반영 실패'를 확인해 주세요.", failedCells)
+                        : "🎉 모든 엑셀 취합 및 저장 정상 완료!");
+                }
                 tracker.Report(100, "취합 완료", true);
             }
             catch (Exception exMain)
@@ -840,30 +912,101 @@ namespace ExcelDiffAggregator
                     if (st != null && (object)st.Ws != null) { try { Marshal.ReleaseComObject((object)st.Ws); } catch {} st.Ws = null; }
                 }
 
-                try
-                {
-                    if ((object)wbBase != null) { wbBase.Close(false); }
-                }
-                catch { }
-                try
-                {
-                    if ((object)wbBase != null) { Marshal.ReleaseComObject((object)wbBase); }
-                }
-                catch { }
-                wbBase = null;
-
-                try
-                {
-                    if ((object)excel != null) { excel.Quit(); }
-                }
-                catch { }
-
-                try
-                {
-                    if ((object)excel != null) { Marshal.ReleaseComObject((object)excel); }
-                }
-                catch { }
+                // Unsaved edits are dropped here (Close without saving): an aborted run leaves the base untouched
+                CloseWorkbook(ref wbBase);
                 excel = null;
+                if (session != null)
+                {
+                    session.Shutdown();   // kills the process if Quit fails, so the base is never left locked
+                    session = null;
+                }
+                if (filterOn) ComMessageFilter.Revoke();
+            }
+        }
+
+        private static void EnsureWritable(dynamic wbBase, string basePath)
+        {
+            bool readOnly = false;
+            try { readOnly = (bool)wbBase.ReadOnly; } catch {}
+            if (readOnly)
+            {
+                throw new Exception(string.Format("원본 엑셀 파일({0})이 읽기 전용 모드로 열렸습니다.\n엑셀에서 해당 파일이 열려 있는지 확인하고 닫은 후 다시 시도하세요.", System.IO.Path.GetFileName(basePath)));
+            }
+        }
+
+        private static void CloseWorkbook(ref dynamic wb)
+        {
+            if ((object)wb == null) return;
+            try { wb.Close(false); } catch { }
+            try { Marshal.ReleaseComObject((object)wb); } catch { }
+            wb = null;
+        }
+
+        private static string NormalizeSheetName(string s)
+        {
+            return (s ?? "").Replace(" ", "").Replace(" ", "").Trim().ToLowerInvariant();
+        }
+
+        // The modified file's sheet for one base sheet: same name first (ignoring spaces/case); otherwise the sheet
+        // whose header matches the base header. A lone sheet on both sides is taken as the same sheet.
+        private static dynamic FindModSheet(dynamic wbMod, string sName, SheetState st, bool singleTarget, string modFileName, LogHandler logger)
+        {
+            try { return wbMod.Worksheets[sName]; } catch { }
+
+            dynamic sheets = wbMod.Worksheets;
+            try
+            {
+                int count = Convert.ToInt32(sheets.Count);
+                string norm = NormalizeSheetName(sName);
+                for (int i = 1; i <= count; i++)
+                {
+                    dynamic ws = sheets[i];
+                    if (NormalizeSheetName((string)ws.Name) == norm) return ws;
+                    try { Marshal.ReleaseComObject((object)ws); } catch { }
+                }
+
+                int bestIndex = 0, bestMatched = 0;
+                if (count == 1 && singleTarget)
+                {
+                    bestIndex = 1;
+                }
+                else if (st.HeaderRow > 0)
+                {
+                    int levels = st.HeaderRow - st.HeaderTop + 1;
+                    for (int i = 1; i <= count; i++)
+                    {
+                        dynamic ws = sheets[i];
+                        try
+                        {
+                            int rMax, cMax;
+                            GetSheetBounds(ws, out rMax, out cMax);
+                            object[,] arr = GetRangeValueArray(ws, rMax, cMax);
+                            string[] labels;
+                            int matched;
+                            if (LayoutDetector.FindModHeaderRow(arr, arr.GetUpperBound(0), arr.GetUpperBound(1), levels, st.BaseHeader, st.HeaderRow, out labels, out matched) > 0
+                                && matched > bestMatched)
+                            {
+                                bestMatched = matched;
+                                bestIndex = i;
+                            }
+                        }
+                        finally { try { Marshal.ReleaseComObject((object)ws); } catch { } }
+                    }
+                    if (bestMatched < 2) bestIndex = 0;
+                }
+
+                if (bestIndex == 0) return null;
+                dynamic chosen = sheets[bestIndex];
+                if (logger != null)
+                {
+                    logger(string.Format("    ℹ️ 수정본({0})에 시트 [{1}]가 없어 시트 [{2}]와 맞춥니다.{3}", modFileName, sName, (string)chosen.Name,
+                        bestMatched > 0 ? string.Format(" (머리글 {0}개 일치)", bestMatched) : " (양쪽 모두 시트가 하나)"));
+                }
+                return chosen;
+            }
+            finally
+            {
+                try { Marshal.ReleaseComObject((object)sheets); } catch { }
             }
         }
 
@@ -1042,6 +1185,37 @@ namespace ExcelDiffAggregator
                 BuildKeyIndex(st, opt, logger);
             }
 
+            if (opt.FillEmptyOnly)
+            {
+                // 순번 columns are renumbered by every sender; sample rows still hold the form's example values
+                st.SerialCols = LayoutDetector.DetectSerialColumns(st.BaseArr, st.HeaderRow, st.BaseRows, cols, st.HeaderByCol);
+                st.SerialCols.ExceptWith(st.KeyColSet);
+                HashSet<int> skip = new HashSet<int>(st.KeyColSet);
+                skip.UnionWith(st.SerialCols);
+                st.SampleRows = LayoutDetector.DetectSampleRows(st.BaseArr, st.HeaderRow, st.BaseRows, cols, skip);
+                if (logger != null && st.SerialCols.Count > 0)
+                {
+                    List<string> names = new List<string>();
+                    foreach (int c in st.SerialCols) names.Add(ChangeItem.ColumnLetter(c) + (st.HeaderText(c).Length > 0 ? "(" + st.HeaderText(c) + ")" : ""));
+                    logger(string.Format("    🔢 시트 [{0}]: 순번 열 {1}은(는) 바꾸지 않습니다.", st.Name, string.Join(", ", names.ToArray())));
+                }
+                if (logger != null && st.SampleRows.Count > 0)
+                {
+                    string example = "";
+                    foreach (int r in st.SampleRows)
+                    {
+                        for (int c = 1; c <= cols && example.Length == 0; c++)
+                        {
+                            if (skip.Contains(c)) continue;
+                            string t = st.OriginalText(r, c);
+                            if (SampleValues.IsPlaceholder(t)) example = string.Format("{0}{1} '{2}'", ChangeItem.ColumnLetter(c), r, t);
+                        }
+                        if (example.Length > 0) break;
+                    }
+                    logger(string.Format("    🧪 시트 [{0}]: 샘플값이 남은 행 {1}개는 값이 있어도 수정값으로 바꿉니다 (예: {2}).", st.Name, st.SampleRows.Count, example));
+                }
+            }
+
             SheetLayout layout = new SheetLayout
             {
                 HeaderTop = st.HeaderTop,
@@ -1054,11 +1228,16 @@ namespace ExcelDiffAggregator
             DebugLog.Write("DEBUG", string.Format("양식 인식 [{0}] {1} (키 {2}개)", st.Name, st.LayoutText, st.KeyIndex.Count));
         }
 
-        // Returns why a live base cell must not be written (has content, or is a hidden part of a merged area), else null
-        private static string LiveCellRefusal(dynamic cell, int row, int col)
+        // Returns why a live base cell must not be written, else null: it holds a formula, its value is no longer
+        // the one analysed, it has a value that may not be replaced, or it is a hidden part of a merged area
+        private static string LiveCellRefusal(dynamic cell, int row, int col, SheetState st, ChangeItem it)
         {
-            string formula = Convert.ToString(cell.Formula);
-            if (!string.IsNullOrEmpty(formula) && formula.Trim().Length > 0) return "반영 직전 확인: 원본 칸에 이미 값이 있어 쓰지 않음";
+            bool hasFormula = false;
+            try { hasFormula = Convert.ToBoolean(cell.HasFormula); } catch { }
+            if (hasFormula) return "반영 직전 확인: 원본 칸에 수식이 있어 쓰지 않음";
+            string live = SheetState.Text((object)cell.Value2);
+            if (live != st.OriginalText(row, col)) return "반영 직전 확인: 분석한 뒤 원본 칸 값이 바뀌어 쓰지 않음";
+            if (live.Length > 0 && !it.ReplacesValue) return "반영 직전 확인: 원본 칸에 이미 값이 있어 쓰지 않음";
             bool merged = false;
             try { merged = Convert.ToBoolean(cell.MergeCells); } catch {}
             if (merged)
@@ -1440,16 +1619,27 @@ namespace ExcelDiffAggregator
                         continue;
                     }
 
-                    // Base protection: cells holding a value, the header block and the key columns are never written
-                    if (opt.FillEmptyOnly && (st.OriginalText(baseRow, bc).Length > 0 || st.IsStructure(baseRow, bc)))
+                    // Base protection: the header block, key and serial columns are never written; a cell holding a
+                    // value only when it is a leftover sample (sample row) or the overwrite option is on
+                    string origText = st.OriginalText(baseRow, bc);
+                    bool hasOrig = origText.Length > 0;
+                    bool sampleRow = hasOrig && st.SampleRows.Contains(baseRow);
+                    if (opt.FillEmptyOnly && (st.IsStructure(baseRow, bc) || (hasOrig && !sampleRow && !opt.OverwriteValues)))
                     {
                         item.Status = ChangeStatus.BaseProtected;
-                        item.Note = st.OriginalText(baseRow, bc).Length > 0
-                            ? "원본에 값이 있는 칸은 바꾸지 않음"
-                            : (st.KeyColSet.Contains(bc) ? "기준열은 바꾸지 않음" : "머리글 행은 바꾸지 않음");
+                        if (baseRow <= st.HeaderRow) item.Note = "머리글 행은 바꾸지 않음";
+                        else if (st.KeyColSet.Contains(bc)) item.Note = "기준열은 바꾸지 않음";
+                        else if (st.SerialCols.Contains(bc)) item.Note = "순번 열은 바꾸지 않음";
+                        else item.Note = "원본에 값이 있는 칸은 바꾸지 않음";
                         items.Add(item);
-                        DebugLog.Write("DEBUG", string.Format("원본 보호 [{0}!{1}] 파일={2} 원본='{3}' 수정='{4}' 무시", st.Name, item.Address, modFileName, st.OriginalText(baseRow, bc), vMod));
+                        DebugLog.Write("DEBUG", string.Format("원본 보호 [{0}!{1}] 파일={2} 원본='{3}' 수정='{4}' 무시", st.Name, item.Address, modFileName, origText, vMod));
                         continue;
+                    }
+                    string replaceNote = "";
+                    if (opt.FillEmptyOnly && hasOrig)
+                    {
+                        item.ReplacesValue = true;
+                        replaceNote = sampleRow ? "원본 샘플값을 수정값으로 바꿈" : "원본 값을 수정값으로 바꿈 (수정값 반영 옵션)";
                     }
 
                     long cellId = SheetState.CellId(baseRow, bc);
@@ -1513,6 +1703,7 @@ namespace ExcelDiffAggregator
                     }
 
                     item.Status = ChangeStatus.Planned;
+                    if (string.IsNullOrEmpty(item.Note)) item.Note = replaceNote;
                     st.Overlay[cellId] = oMod;
                     st.TouchedBy[cellId] = modFileName;
                     items.Add(item);
@@ -1591,10 +1782,20 @@ namespace ExcelDiffAggregator
         // Returns a description of the first difference, or null when the row lines up.
         private static string RowLabelMismatch(SheetState st, object[,] modArr, int modRow, int baseRow, int[] invMap, MergeOptions opt)
         {
-            for (int bc = 1; bc <= st.BaseCols; bc++)
+            // In a sample row only the labels left of the first sample value identify the row; the rest are examples
+            int lastLabelCol = st.BaseCols;
+            if (st.SampleRows.Contains(baseRow))
+            {
+                for (int c = 1; c <= st.BaseCols; c++)
+                {
+                    if (SampleValues.IsPlaceholder(st.OriginalText(baseRow, c))) { lastLabelCol = c - 1; break; }
+                }
+            }
+            for (int bc = 1; bc <= lastLabelCol; bc++)
             {
                 string b = st.OriginalText(baseRow, bc);
                 if (b.Length == 0 || st.IsFormula(baseRow, bc)) continue;
+                if (st.SerialCols.Contains(bc)) continue;            // 순번은 보낸 사람마다 다시 매김
                 double d;
                 if (CompareRules.TryNumber(b, out d)) continue;       // 숫자는 데이터 값, 기준 글자가 아님
                 int mc = bc < invMap.Length ? invMap[bc] : 0;

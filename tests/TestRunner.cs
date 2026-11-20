@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -24,6 +24,7 @@ namespace ExcelDiffAggregator.Tests
             {
                 BaseProtectionTests.RunLayoutUnit();
                 BaseProtectionTests.RunOffline();
+                BaseProtectionTests.RunSampleAndOverwrite();
                 BaseProtectionTests.RunSummary();
                 ReportFeatureResults();
                 return;
@@ -35,6 +36,7 @@ namespace ExcelDiffAggregator.Tests
                 Directory.CreateDirectory(root);
                 BaseProtectionTests.RunLayoutUnit();
                 BaseProtectionTests.RunOffline();
+                BaseProtectionTests.RunSampleAndOverwrite();
                 BaseProtectionTests.RunSummary();
                 BaseProtectionTests.RunProtect(xlp, root);
                 ReportFeatureResults();
@@ -236,6 +238,7 @@ namespace ExcelDiffAggregator.Tests
                 MergeFeatureTests.RunRules(excelType, testDir);
                 BaseProtectionTests.RunLayoutUnit();
                 BaseProtectionTests.RunOffline();
+                BaseProtectionTests.RunSampleAndOverwrite();
                 BaseProtectionTests.RunSummary();
                 BaseProtectionTests.RunProtect(excelType, testDir);
                 ReportFeatureResults();

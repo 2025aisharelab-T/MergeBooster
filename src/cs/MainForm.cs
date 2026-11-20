@@ -842,6 +842,7 @@ namespace ExcelDiffAggregator
         private NumericUpDown numHeaderRow;
         private CheckBox chkProtectFormulas;
         private CheckBox chkPreview;
+        private CheckBox chkOverwrite;
         private CheckBox chkIgnoreSpace;
         private CheckBox chkIgnoreCase;
         private CheckBox chkCompareNumbers;
@@ -1229,7 +1230,7 @@ namespace ExcelDiffAggregator
                 Font = new Font("맑은 고딕", 9F, FontStyle.Regular),
                 ForeColor = colTextDark
             };
-            new ToolTip().SetToolTip(chkAutoBackup, "취합 전에 원본을 같은 폴더에 원본이름_backup_날짜_시간.xlsx 로 복사합니다.");
+            new ToolTip().SetToolTip(chkAutoBackup, "취합 전에 원본을 같은 폴더에 원본이름_backup_날짜_시간.xlsx 로 복사합니다.\n자동 백업은 최근 10개만 보관합니다.");
 
             ToolTip optTip = new ToolTip { AutoPopDelay = 15000 };
             Font optFont = new Font("맑은 고딕", 9F, FontStyle.Regular);
@@ -1241,15 +1242,12 @@ namespace ExcelDiffAggregator
             optTip.SetToolTip(chkPreview, "원본에 쓰기 전에 변경 목록을 보여 주고, 반영할 항목을 고르게 합니다.");
             chkReport = new CheckBox { Text = "변경 내역 보고서 생성", Checked = true, Location = new Point(300, 134), AutoSize = true, Font = optFont, ForeColor = colTextDark };
             optTip.SetToolTip(chkReport, "원본 폴더에 원본이름_취합내역_날짜_시간.xlsx 를 만들어 칸별 변경·충돌·건너뜀 내역을 남깁니다.");
-            Label lblBackupKeep = new Label
-            {
-                Text = "자동 백업은 최근 10개만 보관",
-                Location = new Point(476, 136),
-                Size = new Size(200, 18),
-                TextAlign = ContentAlignment.MiddleRight,
-                Font = new Font("맑은 고딕", 8.5F, FontStyle.Regular),
-                ForeColor = colTextMuted
-            };
+            chkOverwrite = new CheckBox { Text = "수정값도 반영 (덮어쓰기)", Checked = false, Location = new Point(476, 134), AutoSize = true, Font = optFont, ForeColor = colTextDark };
+            optTip.SetToolTip(chkOverwrite,
+                "끄면(기본): 원본의 빈 칸만 채웁니다. 원본에 값이 있는 칸은 그대로 둡니다.\n" +
+                "켜면: 원본에 값이 있어도 수정본 값이 다르면 바꿉니다.\n" +
+                "머리글·기준열·순번 열·수식 칸은 켜도 바꾸지 않고, 원본에 없는 행도 추가하지 않습니다.\n" +
+                "박oo(6), 010-0000-0000 같은 샘플값이 남은 행은 꺼져 있어도 수정값으로 바꿉니다.");
 
             // Row 4: comparison rules (only decide what counts as "changed"; the modified value is written as-is)
             Label lblRules = new Label { Text = "비교 규칙", Location = new Point(20, 178), AutoSize = true, Font = optFont, ForeColor = colTextMuted };
@@ -1329,9 +1327,11 @@ namespace ExcelDiffAggregator
             optTip.SetToolTip(lblHeaderRow, headerTip);
 
             // Row 6: one-line explanation for the two optional columns
+            const string helpFill = "원본에 값이 있는 칸·머리글·기준열은 바꾸지 않고 빈 칸만 채움 (샘플값 행은 바꿈)   ·   키 열 비움 / 머리글 행 0 = 자동 인식";
+            const string helpOverwrite = "수정값으로 원본 값도 바꿈 · 머리글·기준열·순번·수식 칸은 보호   ·   키 열 비움 / 머리글 행 0 = 자동 인식";
             Label lblKeyHelp = new Label
             {
-                Text = "원본에 값이 있는 칸·머리글·기준열은 바꾸지 않고 빈 칸만 채움   ·   키 열 비움 / 머리글 행 0 = 자동 인식",
+                Text = helpFill,
                 Location = new Point(20, 254),
                 Size = new Size(656, 18),
                 Font = new Font("맑은 고딕", 8.5F, FontStyle.Regular),
@@ -1339,11 +1339,17 @@ namespace ExcelDiffAggregator
                 AutoEllipsis = true
             };
 
+            chkOverwrite.CheckedChanged += (s, e) =>
+            {
+                lblKeyHelp.Text = chkOverwrite.Checked ? helpOverwrite : helpFill;
+                lblKeyHelp.ForeColor = chkOverwrite.Checked ? Color.FromArgb(180, 83, 9) : colTextMuted;
+            };
+
             grpOpts.Controls.AddRange(new Control[] {
                 lblGrp3Title, lblSheet, pnlTxtSheet, lblConflict, cboConflictPolicy,
                 chkHighlight, yellowChip, mintChip, blueChip, pinkChip, purpleChip,
                 chkComment, chkAutoBackup,
-                chkProtectFormulas, chkPreview, chkReport, lblBackupKeep,
+                chkProtectFormulas, chkPreview, chkReport, chkOverwrite,
                 lblRules, chkIgnoreSpace, chkIgnoreCase, chkCompareNumbers, numTolerance,
                 lblKey, pnlTxtKey, lblExclude, pnlTxtExclude, lblHeaderRow, numHeaderRow,
                 lblKeyHelp
@@ -1573,6 +1579,7 @@ namespace ExcelDiffAggregator
             options.AutoBackup = autoBackup;
             options.ConflictPolicy = conflictPolicy;
             options.FillEmptyOnly = true;
+            options.OverwriteValues = chkOverwrite.Checked;
             options.AutoLayout = true;
             options.KeyColumns = txtKeyColumns.Text.Trim();
             options.HeaderRow = (int)numHeaderRow.Value;

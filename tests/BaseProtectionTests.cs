@@ -507,6 +507,83 @@ namespace ExcelDiffAggregator.Tests
         }
 
         // Dashboard numbers: built from the same items the merge produces (planned items marked as applied)
+        // Sample values left in the form, the overwrite option, serial columns and the Excel-lost classification
+        public static void RunSampleAndOverwrite()
+        {
+            Console.WriteLine("\n===== 샘플값 · 수정값 반영 옵션 · 순번 보호 =====");
+
+            string[] yes = { "박oo(6)", "김00", "하00(고)", "박00(4)", "010-0000-0000", "02-000-0000", "○○과", "OOO", "홍길동", "(예시) 담당자" };
+            string[] no = { "042-481-7928", "정보데이터정책관 정보기획담당관", "박찬진", "100", "김0", "010-8139-6710", "시스템운영팀", "" };
+            int wrongYes = 0, wrongNo = 0;
+            foreach (string s in yes) if (!SampleValues.IsPlaceholder(s)) { wrongYes++; Console.WriteLine("        샘플값인데 못 알아봄: " + s); }
+            foreach (string s in no) if (SampleValues.IsPlaceholder(s)) { wrongNo++; Console.WriteLine("        실제 값인데 샘플로 봄: " + s); }
+            Check(wrongYes == 0, string.Format("샘플값 {0}개 모두 인식 (놓침 {1})", yes.Length, wrongYes));
+            Check(wrongNo == 0, string.Format("실제 값 {0}개는 샘플로 보지 않음 (오인 {1})", no.Length, wrongNo));
+
+            Func<object[,]> baseGrid = () => Grid(
+                R("순번", "입주기관명", "업무명(시스템명)", "담당부서", "정 성명", "정 전화", "정 휴대폰"),
+                R(1, "관세청", "통관시스템", "정보데이터정책관 정보기획담당관", "박oo(6)", "042-481-7928", "010-0000-0000"),
+                R(2, "관세청", "포털", null, null, null, null),
+                R(3, "국세청", "홈택스", "전산팀", "이경석", "062-604-0441", "010-1111-2222"),
+                R(4, "국세청", "손택스", null, null, null, null));
+            object[,] customs = Grid(
+                R("순번", "입주기관명", "업무명(시스템명)", "담당부서", "정 성명", "정 전화", "정 휴대폰"),
+                R(1, "관세청", "통관시스템", "시스템운영팀", "박찬진", "042-481-1155", "010-8139-6710"),
+                R(2, "관세청", "포털", "시스템운영팀", "김기동", "042-481-1000", "010-2222-3333"));
+            object[,] tax = Grid(
+                R("순번", "입주기관명", "업무명(시스템명)", "담당부서", "정 성명", "정 전화", "정 휴대폰"),
+                R(1, "국세청", "홈택스", "전산팀", "강태길", "062-604-0445", "010-1111-2222"),
+                R(2, "국세청", "손택스", "전산팀", "강태길", "062-604-0445", "010-3333-4444"));
+
+            string layout;
+            int cells;
+
+            // Default: fill empty cells, replace the sample row, keep the real filled values
+            object[,] b1 = baseGrid();
+            List<ChangeItem> plan = Plan(b1, null, OfflineOptions(), out layout, "관세청.xlsx", customs, "국세청.xlsx", tax);
+            object[,] after = Apply(b1, plan, out cells);
+            Check(Cell(after, 2, 4) == "시스템운영팀" && Cell(after, 2, 5) == "박찬진" && Cell(after, 2, 6) == "042-481-1155" && Cell(after, 2, 7) == "010-8139-6710",
+                string.Format("샘플 행(박oo(6))은 값이 있어도 수정값으로 바뀜: D2={0}, E2={1}, F2={2}, G2={3}", Cell(after, 2, 4), Cell(after, 2, 5), Cell(after, 2, 6), Cell(after, 2, 7)));
+            Check(Cell(after, 3, 5) == "김기동" && Cell(after, 5, 5) == "강태길", "빈 칸은 채움: E3=김기동, E5=강태길");
+            Check(Cell(after, 4, 5) == "이경석" && Cell(after, 4, 6) == "062-604-0441",
+                string.Format("실제 값이 있는 E4·F4는 그대로 (E4={0}, F4={1})", Cell(after, 4, 5), Cell(after, 4, 6)));
+            int serialWrites = 0, structWrites = 0;
+            foreach (ChangeItem it in plan)
+            {
+                if (it.Status != ChangeStatus.Planned) continue;
+                if (it.Col == 1) serialWrites++;
+                if (it.Row == 1 || it.Col == 2 || it.Col == 3) structWrites++;
+            }
+            Check(serialWrites == 0 && Cell(after, 4, 1) == "3", string.Format("순번 열은 보낸 쪽 번호(1, 2)로 바뀌지 않음 (A4={0})", Cell(after, 4, 1)));
+            Check(structWrites == 0, "머리글·기준열에 쓰는 항목 0개");
+            bool sampleNoted = false;
+            foreach (ChangeItem it in plan) if (it.Status == ChangeStatus.Planned && it.ReplacesValue && it.Note.Contains("샘플")) sampleNoted = true;
+            Check(sampleNoted, "샘플값을 바꾸는 항목은 '원본 샘플값을 수정값으로 바꿈'으로 기록");
+
+            // Option on: real filled values are replaced too, structure still protected
+            MergeOptions over = OfflineOptions();
+            over.OverwriteValues = true;
+            object[,] b2 = baseGrid();
+            List<ChangeItem> plan2 = Plan(b2, null, over, out layout, "관세청.xlsx", customs, "국세청.xlsx", tax);
+            object[,] after2 = Apply(b2, plan2, out cells);
+            Check(Cell(after2, 4, 5) == "강태길" && Cell(after2, 4, 6) == "062-604-0445",
+                string.Format("수정값 반영 옵션: 값이 있던 E4·F4도 바뀜 (E4={0}, F4={1})", Cell(after2, 4, 5), Cell(after2, 4, 6)));
+            int serial2 = 0, struct2 = 0;
+            foreach (ChangeItem it in plan2)
+            {
+                if (it.Status != ChangeStatus.Planned) continue;
+                if (it.Col == 1) serial2++;
+                if (it.Row == 1 || it.Col == 2 || it.Col == 3) struct2++;
+            }
+            Check(serial2 == 0 && struct2 == 0, "수정값 반영 옵션이어도 순번·머리글·기준열은 그대로");
+            Check(after2.GetUpperBound(0) == 5, "수정값 반영 옵션이어도 행 추가 없음");
+
+            // Excel-lost classification used to stop the apply loop at once
+            Check(ExcelSession.IsFatal(new COMException("끊김", unchecked((int)0x80010108))), "RPC_E_DISCONNECTED → 즉시 중단");
+            Check(ExcelSession.IsFatal(new COMException("거부", unchecked((int)0x80010001))), "RPC_E_CALL_REJECTED(재시도 후) → 즉시 중단");
+            Check(!ExcelSession.IsFatal(new COMException("셀 오류", unchecked((int)0x800A03EC))), "일반 셀 오류는 그 칸만 실패로 처리");
+        }
+
         public static void RunSummary()
         {
             Console.WriteLine("\n===== 결과 대시보드 숫자 =====");

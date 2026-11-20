@@ -41,6 +41,7 @@ namespace ExcelDiffAggregator
         public ChangeStatus Status = ChangeStatus.Planned;
         public string Note = "";
         public bool Approved = true;    // 미리보기 체크 상태
+        public bool ReplacesValue;      // 원본에 값이 있던 칸을 바꿈 (샘플값 또는 덮어쓰기 옵션)
         public PreviewSheet Sheet;      // 미리보기 표 보기용 원본 시트 값 (없으면 변경 항목만으로 표를 그림)
 
         public string Address
@@ -152,6 +153,11 @@ namespace ExcelDiffAggregator
         // 원본에 없는 행도 추가하지 않음. false = 예전 동작(다른 값이면 덮어쓰고 새 키는 행 추가)
         public bool FillEmptyOnly = true;
 
+        // 원본 보호 모드에서 빈 칸뿐 아니라 원본 값이 있는 칸도 수정본 값으로 바꿈 (옵션).
+        // 머리글·기준열·순번 열·수식 칸은 이 옵션과 상관없이 항상 보호, 원본에 없는 행도 추가하지 않음.
+        // 샘플값(박oo(6), 010-0000-0000 등)이 있는 행은 이 옵션이 꺼져 있어도 바꿈.
+        public bool OverwriteValues = false;
+
         // 양식 자동 인식: 시트마다 머리글 행과 기준열을 값만 보고 찾음.
         // KeyColumns를 적으면 그 열을 기준열로 쓰고, HeaderRow가 0이면 머리글 행도 자동으로 찾음.
         // false = 예전 동작(KeyColumns가 비면 같은 위치끼리 비교, HeaderRow 0은 1로 봄)
@@ -196,7 +202,9 @@ namespace ExcelDiffAggregator
         public int RuleSameCells;       // 비교 규칙 덕분에 '같은 값'으로 보고 건너뛴 칸
         public int ExcludedColumnCells; // 비교 제외 열이라 건너뛴 칸 (값이 달랐던 칸만)
         public List<string> Layouts = new List<string>();
-        public TimeSpan Elapsed;                            // 취합 전체 소요 시간 (미리보기 대기 포함)   // 시트별 인식 결과 (예: "[시트1] 머리글 1행 · 기준열 A(행정구역)")
+        public TimeSpan Elapsed;    // 취합 전체 소요 시간 (미리보기 대기 포함)
+        public bool ExcelLost;      // 반영 중 Excel 연결이 끊겨 중단함 (원본 저장 안 함)
+        public int SampleRows;      // 샘플값이 남아 있어 바꿀 수 있게 본 원본 행 수
 
         public int Count(ChangeStatus status)
         {
@@ -222,6 +230,8 @@ namespace ExcelDiffAggregator
         public bool KeyMode;                        // 기준열로 행을 맞춤 (false = 같은 위치)
         public bool KeyFillDown;                    // 세로 병합된 앞쪽 기준열은 위 값을 이어받음
         public HashSet<int> KeyColSet = new HashSet<int>();
+        public HashSet<int> SerialCols = new HashSet<int>();       // 순번 열 (항상 보호)
+        public HashSet<int> SampleRows = new HashSet<int>();       // 샘플값이 남아 있는 행 (값을 바꿔도 됨)
         public string LayoutText = "";
         public string[] HeaderByCol = new string[0];
         public Dictionary<string, int> BaseHeader = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -280,7 +290,7 @@ namespace ExcelDiffAggregator
         // 원본 보호 대상: 머리글 블록, 기준열 (값이 비어 있어도 쓰지 않음)
         public bool IsStructure(int r, int c)
         {
-            return (HeaderRow > 0 && r <= HeaderRow) || KeyColSet.Contains(c);
+            return (HeaderRow > 0 && r <= HeaderRow) || KeyColSet.Contains(c) || SerialCols.Contains(c);
         }
 
         public string HeaderText(int c)

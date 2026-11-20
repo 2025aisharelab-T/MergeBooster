@@ -239,6 +239,52 @@ namespace ExcelDiffAggregator
             return null;
         }
 
+        // ---------- serial numbers and sample rows ----------
+
+        private static readonly string[] SerialLabels = { "순번", "연번", "번호", "no", "no.", "#" };
+
+        // Running-number columns (순번 1, 2, 3…): renumbered by every sender, so never taken from a modified file
+        public static HashSet<int> DetectSerialColumns(object[,] a, int headerRow, int rows, int cols, string[] labels)
+        {
+            HashSet<int> result = new HashSet<int>();
+            List<int> dataRows = new List<int>();
+            for (int r = headerRow + 1; r <= rows; r++)
+            {
+                for (int c = 1; c <= cols; c++)
+                {
+                    if (T(a, r, c).Length > 0) { dataRows.Add(r); break; }
+                }
+            }
+            for (int c = 1; c <= cols; c++)
+            {
+                string label = (labels != null && c < labels.Length && labels[c] != null) ? labels[c].Trim().ToLowerInvariant() : "";
+                int numeric = 0;
+                foreach (int r in dataRows) if (IsNumber(T(a, r, c))) numeric++;
+                bool mostlyNumbers = dataRows.Count > 0 && numeric * 2 >= dataRows.Count;
+                if (!mostlyNumbers) continue;
+                if (Array.IndexOf(SerialLabels, label) >= 0 || (numeric >= 3 && IsRunningNumber(a, dataRows, c)))
+                {
+                    result.Add(c);
+                }
+            }
+            return result;
+        }
+
+        // Data rows that hold at least one sample value (박oo(6), 010-0000-0000…) outside the skipped columns
+        public static HashSet<int> DetectSampleRows(object[,] a, int headerRow, int rows, int cols, HashSet<int> skipCols)
+        {
+            HashSet<int> result = new HashSet<int>();
+            for (int r = headerRow + 1; r <= rows; r++)
+            {
+                for (int c = 1; c <= cols; c++)
+                {
+                    if (skipCols != null && skipCols.Contains(c)) continue;
+                    if (SampleValues.IsPlaceholder(T(a, r, c))) { result.Add(r); break; }
+                }
+            }
+            return result;
+        }
+
         // Values that go up by exactly 1 from row to row
         private static bool IsRunningNumber(object[,] a, List<int> dataRows, int c)
         {

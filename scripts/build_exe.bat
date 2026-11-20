@@ -13,6 +13,13 @@ if not exist "%CSC%" (
 
 if %ERRORLEVEL% equ 0 (
     echo Build successful! Created MergeBooster.exe
+    if not exist final mkdir final
+    copy /Y MergeBooster.exe final\MergeBooster.exe > nul
+    if errorlevel 1 (
+        echo Error: failed to copy to final\MergeBooster.exe
+        exit /b 1
+    )
+    echo Copied to final\MergeBooster.exe
 ) else (
     echo Build failed with error code %ERRORLEVEL%
     exit /b %ERRORLEVEL%
