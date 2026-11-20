@@ -22,7 +22,7 @@ namespace ExcelDiffAggregator.Tests
         // ---------- workbook helpers ----------
 
         // cells: strings starting with "=" become formulas; everything else is written as a value
-        private static void WriteBook(Type excelType, string path, string sheetName, object[,] cells)
+        internal static void WriteBook(Type excelType, string path, string sheetName, object[,] cells)
         {
             dynamic excel = Activator.CreateInstance(excelType);
             try
@@ -61,14 +61,14 @@ namespace ExcelDiffAggregator.Tests
             }
         }
 
-        private class CellInfo
+        internal class CellInfo
         {
             public string Text;
             public bool HasFormula;
             public string Formula;
         }
 
-        private static Dictionary<string, CellInfo> ReadCells(Type excelType, string path, string sheetName, params string[] addresses)
+        internal static Dictionary<string, CellInfo> ReadCells(Type excelType, string path, string sheetName, params string[] addresses)
         {
             Dictionary<string, CellInfo> map = new Dictionary<string, CellInfo>();
             dynamic excel = Activator.CreateInstance(excelType);
@@ -151,6 +151,10 @@ namespace ExcelDiffAggregator.Tests
             o.AutoBackup = false;
             o.CreateReport = false;
             o.Preview = null;
+            // These suites check the overwrite / position behaviour; base protection has its own suite
+            o.FillEmptyOnly = false;
+            o.AutoLayout = false;
+            o.HeaderRow = 1;
             return o;
         }
 
@@ -668,6 +672,37 @@ namespace ExcelDiffAggregator.Tests
             {
                 dlg.Shown += (s, e) => dlg.Size = dlg.MinimumSize;
                 Capture(dlg, Path.Combine(outDir, "ui_preview_small.png"));
+            }
+
+            // Result dashboard: a clean run and one that needs review
+            ResultSummary ok = new ResultSummary
+            {
+                BasePath = @"D:\work\연령별인구현황.xlsx", Elapsed = TimeSpan.FromSeconds(12.4), FillEmptyOnly = true,
+                Filled = 110, ReportPath = null, BackupPath = @"D:\work\연령별인구현황_backup_20261120_111403.xlsx"
+            };
+            ok.Files.Add(new ResultSummary.FileStat { Name = "연령별인구현황_A.xlsx", Filled = 40 });
+            ok.Files.Add(new ResultSummary.FileStat { Name = "연령별인구현황_C 원본변경.xlsx", Filled = 70 });
+            ok.Sheets.Add(new ResultSummary.SheetStat { Name = "연령별인구현황", Layout = "머리글 1행 · 기준열 A(행정구역)", Filled = 110 });
+            using (ResultDashboardDialog dlg = new ResultDashboardDialog(ok, null))
+            {
+                Capture(dlg, Path.Combine(outDir, "ui_dashboard_ok.png"));
+            }
+
+            ResultSummary warn = new ResultSummary
+            {
+                BasePath = @"D:\work\직원명단.xlsx", Elapsed = TimeSpan.FromSeconds(75), FillEmptyOnly = true,
+                Filled = 23, BaseProtected = 6, FormulaProtected = 2, ConflictKept = 3, Superseded = 1, NotInBase = 2, Misaligned = 4
+            };
+            string[] names = { "1팀_제출.xlsx", "2팀_제출.xlsx", "3팀_제출_최종_진짜최종_수정본(2).xlsx", "4팀_제출.xlsx", "5팀_제출.xlsx", "6팀_제출.xlsx" };
+            int[,] v = { { 9, 2, 0, 0 }, { 6, 0, 3, 1 }, { 0, 4, 1, 4 }, { 8, 2, 0, 1 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 } };
+            for (int i = 0; i < names.Length; i++)
+                warn.Files.Add(new ResultSummary.FileStat { Name = names[i], Filled = v[i, 0], Protected = v[i, 1], Conflict = v[i, 2], SkippedRows = v[i, 3] });
+            warn.Sheets.Add(new ResultSummary.SheetStat { Name = "명단", Layout = "머리글 2행 · 기준열 B(성명)", Filled = 20 });
+            warn.Sheets.Add(new ResultSummary.SheetStat { Name = "점검", Layout = "머리글 1행 · 기준열 없음(같은 위치로 맞춤)", Filled = 3 });
+            warn.Sheets.Add(new ResultSummary.SheetStat { Name = "집계", Layout = "머리글 1~2행 · 기준열 A(지역)", Filled = 0 });
+            using (ResultDashboardDialog dlg = new ResultDashboardDialog(warn, null))
+            {
+                Capture(dlg, Path.Combine(outDir, "ui_dashboard_review.png"));
             }
             Console.WriteLine("UI 렌더링 저장: " + outDir);
         }

@@ -19,6 +19,27 @@ namespace ExcelDiffAggregator.Tests
                 MergeFeatureTests.RenderUi(Path.Combine(root, "ui"));
                 return;
             }
+            // No Excel needed: detection unit tests + the analysis code on real sample files
+            if (only == "layout" || only == "offline")
+            {
+                BaseProtectionTests.RunLayoutUnit();
+                BaseProtectionTests.RunOffline();
+                BaseProtectionTests.RunSummary();
+                ReportFeatureResults();
+                return;
+            }
+            if (only == "protect")
+            {
+                Type xlp = Type.GetTypeFromProgID("Excel.Application");
+                if (xlp == null) { Console.WriteLine("FAIL: Excel not installed."); Environment.ExitCode = 1; return; }
+                Directory.CreateDirectory(root);
+                BaseProtectionTests.RunLayoutUnit();
+                BaseProtectionTests.RunOffline();
+                BaseProtectionTests.RunSummary();
+                BaseProtectionTests.RunProtect(xlp, root);
+                ReportFeatureResults();
+                return;
+            }
             if (only == "stage1" || only == "stage2" || only == "rules")
             {
                 Type xl = Type.GetTypeFromProgID("Excel.Application");
@@ -213,6 +234,10 @@ namespace ExcelDiffAggregator.Tests
                 MergeFeatureTests.RunStage1(excelType, testDir);
                 MergeFeatureTests.RunStage2(excelType, testDir);
                 MergeFeatureTests.RunRules(excelType, testDir);
+                BaseProtectionTests.RunLayoutUnit();
+                BaseProtectionTests.RunOffline();
+                BaseProtectionTests.RunSummary();
+                BaseProtectionTests.RunProtect(excelType, testDir);
                 ReportFeatureResults();
             }
 
@@ -229,8 +254,10 @@ namespace ExcelDiffAggregator.Tests
 
         private static void ReportFeatureResults()
         {
-            Console.WriteLine(string.Format("\n기능 검증 결과: 통과 {0}건, 실패 {1}건", MergeFeatureTests.Passes, MergeFeatureTests.Failures));
-            if (MergeFeatureTests.Failures > 0) Environment.ExitCode = 1;
+            int passes = MergeFeatureTests.Passes + BaseProtectionTests.Passes;
+            int failures = MergeFeatureTests.Failures + BaseProtectionTests.Failures;
+            Console.WriteLine(string.Format("\n기능 검증 결과: 통과 {0}건, 실패 {1}건", passes, failures));
+            if (failures > 0) Environment.ExitCode = 1;
         }
     }
 }

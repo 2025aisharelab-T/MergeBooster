@@ -216,6 +216,9 @@ namespace ExcelDiffAggregator
             opt.HighlightColorOle = highlightColorOle;
             opt.AutoBackup = autoBackup;
             opt.ConflictPolicy = conflictPolicy;
+            opt.FillEmptyOnly = false;
+            opt.AutoLayout = false;
+            opt.HeaderRow = 1;
             return ProcessMerge(opt, logger, progress).AppliedCells;
         }
 
@@ -237,9 +240,11 @@ namespace ExcelDiffAggregator
                 }
             });
 
+            System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
             staThread.SetApartmentState(System.Threading.ApartmentState.STA);
             staThread.Start();
             staThread.Join();
+            result.Elapsed = clock.Elapsed;
 
             if (threadEx != null)
             {
@@ -378,15 +383,21 @@ namespace ExcelDiffAggregator
 
                 if (logger != null)
                 {
-                    logger(opt.UseKeyMatching
-                        ? string.Format("🔑 키 열 기준 행 매칭: [{0}] (머리글 {1}행) · 열은 머리글 이름으로 맞춤", opt.KeyColumns.Trim(), opt.HeaderRow)
-                        : "📍 같은 위치(행·열)끼리 비교");
+                    logger(opt.FillEmptyOnly
+                        ? "🔒 원본 보호: 원본에 값·수식이 있는 칸, 머리글, 기준열은 바꾸지 않고 빈 칸만 채웁니다 (원본에 없는 행도 추가하지 않음)"
+                        : "✏️ 덮어쓰기: 수정본 값이 다르면 원본 칸을 바꾸고, 새 키는 행으로 추가합니다");
+                    if (opt.UseKeyMatching)
+                        logger(string.Format("🔑 키 열 기준 행 매칭: [{0}] ({1}) · 열은 머리글 이름으로 맞춤", opt.KeyColumns.Trim(), opt.HeaderRow > 0 ? "머리글 " + opt.HeaderRow + "행" : "머리글 행 자동"));
+                    else if (opt.AutoLayout)
+                        logger("🧭 양식 자동 인식: 시트마다 머리글 행과 기준열을 찾아 행·열을 맞춥니다");
+                    else
+                        logger("📍 같은 위치(행·열)끼리 비교");
                     if (opt.ProtectFormulas) logger("🧮 수식 칸 보호 사용: 원본에 수식이 있는 칸은 바꾸지 않습니다.");
                     if (opt.HasCompareRules) logger("📏 비교 규칙: " + CompareRules.Describe(opt));
                 }
                 DebugLog.Write("DEBUG", "비교 규칙: " + CompareRules.Describe(opt));
-                DebugLog.Write("DEBUG", string.Format("병합 옵션: 키='{0}' 머리글행={1} 수식보호={2} 미리보기={3} 보고서={4} 정책={5}",
-                    opt.KeyColumns, opt.HeaderRow, opt.ProtectFormulas, opt.Preview != null, opt.CreateReport, opt.ConflictPolicy));
+                DebugLog.Write("DEBUG", string.Format("병합 옵션: 키='{0}' 머리글행={1} 수식보호={2} 미리보기={3} 보고서={4} 정책={5} 원본보호={6} 자동인식={7}",
+                    opt.KeyColumns, opt.HeaderRow, opt.ProtectFormulas, opt.Preview != null, opt.CreateReport, opt.ConflictPolicy, opt.FillEmptyOnly, opt.AutoLayout));
 
                 List<string> targetSheetNames = ResolveTargetSheets(wbBase, opt.SheetName);
                 bool isAutoAllSheets = IsAutoAllSheets(opt.SheetName);
@@ -500,6 +511,7 @@ namespace ExcelDiffAggregator
                 foreach (SheetState sst in states.Values)
                 {
                     if (sst == null) continue;
+                    result.Layouts.Add(string.Format("[{0}] {1}", sst.Name, sst.LayoutText));
                     result.RuleSameCells += sst.RuleSame;
                     result.ExcludedColumnCells += sst.ExcludedSkipped;
                 }
@@ -528,7 +540,7 @@ namespace ExcelDiffAggregator
                                 Values = sst.BaseArr,
                                 Rows = sst.BaseRows,
                                 Cols = sst.BaseCols,
-                                HeaderRow = opt.UseKeyMatching ? opt.HeaderRow : 0
+                                HeaderRow = sst.HeaderRow
                             };
                             snapshots[it.SheetName] = ps;
                         }
@@ -628,6 +640,18 @@ namespace ExcelDiffAggregator
                             try { st.Ws.Unprotect(); } catch {}
                         }
                         cell = st.Ws.Cells[it.Row, it.Col];
+
+                        // Last guard right before writing: the live cell must still be empty and not hidden inside a merge
+                        string refusal = opt.FillEmptyOnly ? LiveCellRefusal(cell, it.Row, it.Col) : null;
+                        if (refusal != null)
+                        {
+                            it.Status = ChangeStatus.BaseProtected;
+                            it.Note = refusal;
+                            DebugLog.Write("DEBUG", string.Format("반영 직전 원본 보호 [{0}] {1}", it.CellKey, refusal));
+                            done++;
+                            continue;
+                        }
+
                         cell.Value2 = it.NewValue;
 
                         if (opt.ApplyHighlight)
@@ -872,7 +896,8 @@ namespace ExcelDiffAggregator
                 st.BaseArr = GetRangeValueArray(ws, rMax, cMax);
                 st.NextNewRow = rMax + 1;
 
-                if (opt.ProtectFormulas)
+                // Formula cells are always locked in fill-empty-only mode, so read the mask in that case too
+                if (opt.ProtectFormulas || opt.FillEmptyOnly)
                 {
                     st.Formula = GetFormulaMask(ws, rMax, cMax, out st.FormulaCount);
                     if (st.FormulaCount > 0 && logger != null)
@@ -881,25 +906,12 @@ namespace ExcelDiffAggregator
                     }
                 }
 
-                if (opt.UseKeyMatching)
-                {
-                    st.HeaderByCol = ReadHeaderRow(st.BaseArr, opt.HeaderRow, cMax);
-                    st.BaseHeader = HeaderMap(st.HeaderByCol);
-                    st.BaseKeyCols = ResolveKeyColumns(opt.KeyColumns, st.BaseHeader);
-                    if (st.BaseKeyCols == null)
-                    {
-                        st.KeyError = true;
-                        if (logger != null) logger(string.Format("    ❌ 원본 시트 [{0}]의 {1}행에서 키 열 '{2}'을(를) 찾지 못해 이 시트는 건너뜁니다.", sName, opt.HeaderRow, opt.KeyColumns.Trim()));
-                    }
-                    else
-                    {
-                        BuildKeyIndex(st, opt, logger);
-                    }
-                }
+                ResolveLayout(st, opt, logger);
 
                 if (opt.ExcludeColumns != null && opt.ExcludeColumns.Trim().Length > 0)
                 {
-                    Dictionary<string, int> header = opt.UseKeyMatching ? st.BaseHeader : HeaderMap(ReadHeaderRow(st.BaseArr, opt.HeaderRow, cMax));
+                    int labelRow = st.HeaderRow > 0 ? st.HeaderRow : Math.Max(1, opt.HeaderRow);
+                    Dictionary<string, int> header = st.HeaderRow > 0 ? st.BaseHeader : HeaderMap(ReadHeaderRow(st.BaseArr, labelRow, cMax));
                     List<string> unknown = new List<string>();
                     st.ExcludedCols = CompareRules.ResolveColumns(opt.ExcludeColumns, header, unknown);
                     if (logger != null)
@@ -911,14 +923,14 @@ namespace ExcelDiffAggregator
                             sorted.Sort();
                             foreach (int c in sorted)
                             {
-                                string h = (c <= cMax) ? SheetState.Text(SheetState.Get(st.BaseArr, opt.HeaderRow, c)) : "";
+                                string h = st.HeaderText(c);
                                 names.Add(h.Length > 0 ? ChangeItem.ColumnLetter(c) + "(" + h + ")" : ChangeItem.ColumnLetter(c));
                             }
                             logger(string.Format("    🚫 시트 [{0}]: 비교 제외 열 {1}", sName, string.Join(", ", names.ToArray())));
                         }
                         if (unknown.Count > 0)
                         {
-                            logger(string.Format("    ⚠️ 시트 [{0}]의 {1}행에서 제외 열 [{2}]을(를) 찾지 못해 무시합니다.", sName, opt.HeaderRow, string.Join(", ", unknown.ToArray())));
+                            logger(string.Format("    ⚠️ 시트 [{0}]의 {1}행에서 제외 열 [{2}]을(를) 찾지 못해 무시합니다.", sName, labelRow, string.Join(", ", unknown.ToArray())));
                         }
                     }
                     DebugLog.Write("DEBUG", string.Format("제외 열 [{0}] '{1}' → {2}개, 못 찾음 {3}개", sName, opt.ExcludeColumns, st.ExcludedCols.Count, unknown.Count));
@@ -931,6 +943,134 @@ namespace ExcelDiffAggregator
             {
                 if ((object)ws != null) { try { Marshal.ReleaseComObject((object)ws); } catch {} }
             }
+        }
+
+        // Runs detection + analysis on values already in memory (no Excel): the same code path as a real merge
+        // up to the preview, so tests and dry runs see exactly which cells would be written or protected.
+        // Conflicts are resolved by the policy; PromptUser is treated as "keep the existing value" here.
+        internal static List<ChangeItem> PlanFromValues(string sheetName, object[,] baseArr, bool[,] formulaMask,
+            IList<KeyValuePair<string, object[,]>> mods, MergeOptions opt, LogHandler logger, out string layoutText)
+        {
+            SheetState st = new SheetState(sheetName);
+            st.BaseArr = baseArr;
+            st.BaseRows = baseArr.GetUpperBound(0);
+            st.BaseCols = baseArr.GetUpperBound(1);
+            st.NextNewRow = st.BaseRows + 1;
+            st.Formula = formulaMask;
+            ResolveLayout(st, opt, logger);
+            layoutText = st.LayoutText;
+
+            List<ChangeItem> items = new List<ChangeItem>();
+            int seq = 0;
+            ConflictResolutionChoice? remembered = ConflictResolutionChoice.KeepExistingValue;
+            ProgressTracker tracker = new ProgressTracker(null, ProgressIntervalMs, null);
+            foreach (KeyValuePair<string, object[,]> mod in mods)
+            {
+                AnalyzeSheet(st, mod.Value, mod.Key, opt, items, ref seq, ref remembered, logger, tracker, 0, 1, sheetName);
+            }
+            return items;
+        }
+
+        // Decides the header block and key columns of one base sheet (user's settings first, detection otherwise)
+        private static void ResolveLayout(SheetState st, MergeOptions opt, LogHandler logger)
+        {
+            int cols = st.BaseCols;
+            bool userKey = opt.UseKeyMatching;
+            int top = 0, header = 0;
+
+            if (!opt.AutoLayout)
+            {
+                // Legacy: the header row only matters for key matching
+                if (userKey) { header = Math.Max(1, opt.HeaderRow); top = header; }
+            }
+            else if (opt.HeaderRow > 0)
+            {
+                header = opt.HeaderRow;
+                top = header;
+            }
+            else
+            {
+                header = LayoutDetector.DetectHeaderRow(st.BaseArr, st.BaseRows, cols, out top);
+            }
+
+            st.HeaderTop = top;
+            st.HeaderRow = header;
+            st.HeaderByCol = LayoutDetector.BuildLabels(st.BaseArr, top, header, cols);
+            st.BaseHeader = LayoutDetector.LabelMap(st.HeaderByCol);
+
+            if (userKey)
+            {
+                st.BaseKeyCols = ResolveKeyColumns(opt.KeyColumns, st.BaseHeader);
+                // Detected header did not hold the typed names: look for the single row that does
+                if (st.BaseKeyCols == null && opt.AutoLayout && opt.HeaderRow <= 0)
+                {
+                    for (int r = 1; r <= Math.Min(st.BaseRows, 30) && st.BaseKeyCols == null; r++)
+                    {
+                        string[] labels = LayoutDetector.BuildLabels(st.BaseArr, r, r, cols);
+                        int[] k = ResolveKeyColumns(opt.KeyColumns, LayoutDetector.LabelMap(labels));
+                        if (k == null) continue;
+                        st.HeaderTop = st.HeaderRow = r;
+                        st.HeaderByCol = labels;
+                        st.BaseHeader = LayoutDetector.LabelMap(labels);
+                        st.BaseKeyCols = k;
+                    }
+                }
+                if (st.BaseKeyCols == null)
+                {
+                    st.KeyError = true;
+                    if (logger != null) logger(string.Format("    ❌ 원본 시트 [{0}]의 머리글에서 키 열 '{1}'을(를) 찾지 못해 이 시트는 건너뜁니다.", st.Name, opt.KeyColumns.Trim()));
+                    st.LayoutText = "키 열을 찾지 못해 건너뜀";
+                    return;
+                }
+                st.KeyMode = true;
+            }
+            else if (opt.AutoLayout)
+            {
+                bool fillDown;
+                int[] k = LayoutDetector.DetectKeyColumns(st.BaseArr, st.HeaderRow, st.BaseRows, cols, opt, out fillDown);
+                if (k != null)
+                {
+                    st.BaseKeyCols = k;
+                    st.KeyFillDown = fillDown;
+                    st.KeyMode = true;
+                }
+            }
+
+            if (st.KeyMode)
+            {
+                foreach (int c in st.BaseKeyCols) st.KeyColSet.Add(c);
+                BuildKeyIndex(st, opt, logger);
+            }
+
+            SheetLayout layout = new SheetLayout
+            {
+                HeaderTop = st.HeaderTop,
+                HeaderRow = st.HeaderRow,
+                KeyCols = st.KeyMode ? st.BaseKeyCols : null,
+                KeyFillDown = st.KeyFillDown
+            };
+            st.LayoutText = LayoutDetector.Describe(layout, st.HeaderByCol);
+            if (logger != null) logger(string.Format("    🧭 시트 [{0}] 인식: {1}", st.Name, st.LayoutText));
+            DebugLog.Write("DEBUG", string.Format("양식 인식 [{0}] {1} (키 {2}개)", st.Name, st.LayoutText, st.KeyIndex.Count));
+        }
+
+        // Returns why a live base cell must not be written (has content, or is a hidden part of a merged area), else null
+        private static string LiveCellRefusal(dynamic cell, int row, int col)
+        {
+            string formula = Convert.ToString(cell.Formula);
+            if (!string.IsNullOrEmpty(formula) && formula.Trim().Length > 0) return "반영 직전 확인: 원본 칸에 이미 값이 있어 쓰지 않음";
+            bool merged = false;
+            try { merged = Convert.ToBoolean(cell.MergeCells); } catch {}
+            if (merged)
+            {
+                dynamic area = cell.MergeArea;
+                try
+                {
+                    if (Convert.ToInt32(area.Row) != row || Convert.ToInt32(area.Column) != col) return "병합된 칸의 안쪽 칸이라 쓰지 않음";
+                }
+                finally { try { Marshal.ReleaseComObject((object)area); } catch {} }
+            }
+            return null;
         }
 
         private static bool[,] GetFormulaMask(dynamic ws, int rMax, int cMax, out int count)
@@ -1032,18 +1172,6 @@ namespace ExcelDiffAggregator
             return cols.Count > 0 ? cols.ToArray() : null;
         }
 
-        private static string BuildRowKey(object[,] arr, int row, int[] keyCols, MergeOptions opt)
-        {
-            bool any = false;
-            string[] parts = new string[keyCols.Length];
-            for (int i = 0; i < keyCols.Length; i++)
-            {
-                parts[i] = CompareRules.KeyText(SheetState.Text(SheetState.Get(arr, row, keyCols[i])), opt);
-                if (parts[i].Length > 0) any = true;
-            }
-            return any ? string.Join("\u001F", parts) : "";
-        }
-
         private static string DisplayKey(string key)
         {
             return key.Replace("\u001F", " / ");
@@ -1051,12 +1179,13 @@ namespace ExcelDiffAggregator
 
         private static void BuildKeyIndex(SheetState st, MergeOptions opt, LogHandler logger)
         {
-            int headerRow = opt.HeaderRow;
+            int headerRow = st.HeaderRow;
             int duplicates = 0;
             string firstDuplicate = null;
+            string[] keys = LayoutDetector.BuildKeys(st.BaseArr, headerRow + 1, st.BaseRows, st.BaseKeyCols, st.KeyFillDown, opt);
             for (int r = headerRow + 1; r <= st.BaseRows; r++)
             {
-                string key = BuildRowKey(st.BaseArr, r, st.BaseKeyCols, opt);
+                string key = keys[r];
                 if (key.Length == 0) continue;
                 if (st.KeyIndex.ContainsKey(key))
                 {
@@ -1094,54 +1223,121 @@ namespace ExcelDiffAggregator
             int[] colMap = new int[mCols + 1];
             int[] modKeyCols = null;
             int firstRow = 1;
-            bool keyMode = opt.UseKeyMatching;
+            int rowOffset = 0;                 // 위치 맞춤: 원본 행 = 수정본 행 + rowOffset
+            bool keyMode = st.KeyMode;
+            bool legacyPosition = !keyMode && !opt.AutoLayout;
 
-            if (keyMode)
-            {
-                firstRow = opt.HeaderRow + 1;
-                string[] modHeaders = ReadHeaderRow(modArr, opt.HeaderRow, mCols);
-                Dictionary<string, int> modHeaderMap = HeaderMap(modHeaders);
-                modKeyCols = ResolveKeyColumns(opt.KeyColumns, modHeaderMap);
-                if (modKeyCols == null)
-                {
-                    if (logger != null) logger(string.Format("    ❌ 수정본({0}) 시트 [{1}]의 {2}행에서 키 열 '{3}'을(를) 찾지 못해 건너뜁니다.", modFileName, st.Name, opt.HeaderRow, opt.KeyColumns.Trim()));
-                    return 0;
-                }
-
-                List<string> unmatched = new List<string>();
-                for (int c = 1; c <= mCols; c++)
-                {
-                    string h = modHeaders[c];
-                    int baseCol;
-                    if (string.IsNullOrEmpty(h)) colMap[c] = c;                       // 머리글 없는 열은 같은 위치
-                    else if (st.BaseHeader.TryGetValue(h, out baseCol)) colMap[c] = baseCol;
-                    else { colMap[c] = 0; unmatched.Add(h); }
-                }
-                if (unmatched.Count > 0 && logger != null)
-                {
-                    logger(string.Format("    ⚠️ 원본에 없는 열 [{0}]은(는) 비교하지 않습니다.", string.Join(", ", unmatched.ToArray())));
-                }
-            }
-            else
+            if (legacyPosition)
             {
                 for (int c = 1; c <= mCols; c++) colMap[c] = c;
             }
+            else
+            {
+                int modHeader = 0;
+                if (st.HeaderRow > 0)
+                {
+                    int levels = st.HeaderRow - st.HeaderTop + 1;
+                    string[] modLabels;
+                    if (opt.AutoLayout)
+                    {
+                        int matched;
+                        modHeader = LayoutDetector.FindModHeaderRow(modArr, mRows, mCols, levels, st.BaseHeader, st.HeaderRow, out modLabels, out matched);
+                    }
+                    else
+                    {
+                        modHeader = st.HeaderRow;
+                        modLabels = LayoutDetector.BuildLabels(modArr, st.HeaderTop, st.HeaderRow, mCols);
+                    }
+                    if (modHeader == 0)
+                    {
+                        if (logger != null) logger(string.Format("    ❌ 수정본({0}) 시트 [{1}]에서 원본 머리글과 같은 머리글을 찾지 못해 건너뜁니다. (양식이 다름)", modFileName, st.Name));
+                        return 0;
+                    }
+                    if (modHeader != st.HeaderRow && logger != null)
+                    {
+                        logger(string.Format("    ℹ️ 수정본({0})은 머리글이 {1}행입니다 (원본 {2}행). 머리글 기준으로 맞춥니다.", modFileName, modHeader, st.HeaderRow));
+                    }
+
+                    // Columns by label; an unlabeled column follows the nearest labeled column on its left
+                    // (keeps merged label areas such as B:C together even when columns were inserted)
+                    List<string> unmatched = new List<string>();
+                    int shift = 0;
+                    for (int c = 1; c <= mCols; c++)
+                    {
+                        string h = modLabels[c];
+                        int baseCol;
+                        if (string.IsNullOrEmpty(h))
+                        {
+                            colMap[c] = c + shift;
+                        }
+                        else if (st.BaseHeader.TryGetValue(h, out baseCol))
+                        {
+                            colMap[c] = baseCol;
+                            shift = baseCol - c;
+                        }
+                        else
+                        {
+                            colMap[c] = 0;
+                            unmatched.Add(h);
+                        }
+                        if (colMap[c] < 1 || colMap[c] > 16384) colMap[c] = 0;
+                    }
+                    if (unmatched.Count > 0 && logger != null)
+                    {
+                        logger(string.Format("    ⚠️ 원본에 없는 열 [{0}]은(는) 비교하지 않습니다.", string.Join(", ", unmatched.ToArray())));
+                    }
+                }
+                else
+                {
+                    for (int c = 1; c <= mCols; c++) colMap[c] = c;
+                }
+
+                firstRow = modHeader + 1;
+                rowOffset = st.HeaderRow - modHeader;
+
+                if (keyMode)
+                {
+                    modKeyCols = new int[st.BaseKeyCols.Length];
+                    for (int i = 0; i < st.BaseKeyCols.Length; i++)
+                    {
+                        for (int c = 1; c <= mCols && modKeyCols[i] == 0; c++)
+                        {
+                            if (colMap[c] == st.BaseKeyCols[i]) modKeyCols[i] = c;
+                        }
+                        if (modKeyCols[i] == 0)
+                        {
+                            if (logger != null) logger(string.Format("    ❌ 수정본({0}) 시트 [{1}]에서 기준열 {2}을(를) 찾지 못해 건너뜁니다.", modFileName, st.Name, ChangeItem.ColumnLetter(st.BaseKeyCols[i]) + (st.HeaderText(st.BaseKeyCols[i]).Length > 0 ? "(" + st.HeaderText(st.BaseKeyCols[i]) + ")" : "")));
+                            return 0;
+                        }
+                    }
+                }
+            }
+
+            // Base column → modified column, for checking the reference labels of a row in position mode
+            int[] invMap = new int[st.BaseCols + 1];
+            for (int c = mCols; c >= 1; c--)
+            {
+                if (colMap[c] >= 1 && colMap[c] <= st.BaseCols) invMap[colMap[c]] = c;
+            }
+
+            string[] modKeys = keyMode ? LayoutDetector.BuildKeys(modArr, firstRow, mRows, modKeyCols, st.KeyFillDown, opt) : null;
 
             int planned = 0;
             int emptyKeyRows = 0;
+            int notInBase = 0, misaligned = 0;
             HashSet<string> seenKeys = new HashSet<string>(StringComparer.Ordinal);
 
             for (int r = firstRow; r <= mRows; r++)
             {
                 ReportRow(tracker, sheetStart, sheetSpan, r, mRows, sheetLabel);
 
-                int baseRow = r;
+                int baseRow = r + rowOffset;
                 string rowKey = "";
                 bool isNewRow = false;
 
                 if (keyMode)
                 {
-                    string key = BuildRowKey(modArr, r, modKeyCols, opt);
+                    string key = modKeys[r];
                     if (key.Length == 0)
                     {
                         // A row with no key value at all is blank or a note row; count only rows that hold data
@@ -1155,12 +1351,46 @@ namespace ExcelDiffAggregator
                     rowKey = DisplayKey(key);
                     if (!st.KeyIndex.TryGetValue(key, out baseRow))
                     {
+                        if (opt.FillEmptyOnly)
+                        {
+                            if (RowHasData(modArr, r, mCols, modKeyCols))
+                            {
+                                items.Add(RowInfo(ref seq, modFileName, st.Name, r, rowKey, ChangeStatus.NotInBase,
+                                    string.Format("수정본 {0}행: 원본에 없는 기준값이라 행을 추가하지 않음", r)));
+                                notInBase++;
+                            }
+                            continue;
+                        }
                         baseRow = st.NextNewRow++;
                         st.KeyIndex[key] = baseRow;
                         st.NewRows.Add(baseRow);
                         DebugLog.Write("DEBUG", string.Format("새 행 배정 [{0}] 키='{1}' → {2}행 (파일 {3})", st.Name, rowKey, baseRow, modFileName));
                     }
                     isNewRow = st.NewRows.Contains(baseRow);
+                }
+                else if (opt.FillEmptyOnly && !legacyPosition)
+                {
+                    if (baseRow < 1 || baseRow > st.BaseRows)
+                    {
+                        if (RowHasData(modArr, r, mCols, null))
+                        {
+                            items.Add(RowInfo(ref seq, modFileName, st.Name, r, "", ChangeStatus.NotInBase,
+                                string.Format("수정본 {0}행: 원본 표 범위 밖이라 행을 추가하지 않음", r)));
+                            notInBase++;
+                        }
+                        continue;
+                    }
+                    // Same position only counts when every text label of the base row is still there
+                    string mismatch = RowLabelMismatch(st, modArr, r, baseRow, invMap, opt);
+                    if (mismatch != null)
+                    {
+                        if (RowHasData(modArr, r, mCols, null))
+                        {
+                            items.Add(RowInfo(ref seq, modFileName, st.Name, baseRow, "", ChangeStatus.Misaligned, mismatch));
+                            misaligned++;
+                        }
+                        continue;
+                    }
                 }
 
                 for (int c = 1; c <= mCols; c++)
@@ -1195,18 +1425,30 @@ namespace ExcelDiffAggregator
                     item.Row = baseRow;
                     item.Col = bc;
                     item.RowKey = rowKey;
-                    item.ColumnHeader = keyMode ? st.HeaderText(bc) : "";
+                    item.ColumnHeader = st.HeaderText(bc);
                     item.Kind = isNewRow ? ChangeKind.NewRow : ChangeKind.Update;
                     item.OldText = vCur;
                     item.NewText = vMod;
                     item.NewValue = oMod;
 
-                    if (opt.ProtectFormulas && st.IsFormula(baseRow, bc))
+                    if ((opt.ProtectFormulas || opt.FillEmptyOnly) && st.IsFormula(baseRow, bc))
                     {
                         item.Status = ChangeStatus.FormulaProtected;
                         item.Note = "원본 칸에 수식이 있어 바꾸지 않음";
                         items.Add(item);
                         DebugLog.Write("DEBUG", string.Format("수식 보호 [{0}!{1}] 파일={2} 수정값='{3}' 무시", st.Name, item.Address, modFileName, vMod));
+                        continue;
+                    }
+
+                    // Base protection: cells holding a value, the header block and the key columns are never written
+                    if (opt.FillEmptyOnly && (st.OriginalText(baseRow, bc).Length > 0 || st.IsStructure(baseRow, bc)))
+                    {
+                        item.Status = ChangeStatus.BaseProtected;
+                        item.Note = st.OriginalText(baseRow, bc).Length > 0
+                            ? "원본에 값이 있는 칸은 바꾸지 않음"
+                            : (st.KeyColSet.Contains(bc) ? "기준열은 바꾸지 않음" : "머리글 행은 바꾸지 않음");
+                        items.Add(item);
+                        DebugLog.Write("DEBUG", string.Format("원본 보호 [{0}!{1}] 파일={2} 원본='{3}' 수정='{4}' 무시", st.Name, item.Address, modFileName, st.OriginalText(baseRow, bc), vMod));
                         continue;
                     }
 
@@ -1278,6 +1520,15 @@ namespace ExcelDiffAggregator
                 }
             }
 
+            if (notInBase > 0 && logger != null)
+            {
+                logger(string.Format("    🔒 원본에 없는 행 {0}개는 추가하지 않았습니다 (보고서에서 확인).", notInBase));
+            }
+            if (misaligned > 0 && logger != null)
+            {
+                logger(string.Format("    ⚠️ 같은 위치의 기준 글자가 원본과 다른 행 {0}개는 채우지 않았습니다 (행이 밀렸을 수 있음, 보고서에서 확인).", misaligned));
+            }
+
             if (keyMode)
             {
                 if (emptyKeyRows > 0 && logger != null)
@@ -1311,9 +1562,56 @@ namespace ExcelDiffAggregator
             return planned;
         }
 
+        // True when the modified row holds a value outside the given key columns
+        private static bool RowHasData(object[,] modArr, int r, int mCols, int[] keyCols)
+        {
+            for (int c = 1; c <= mCols; c++)
+            {
+                if (keyCols != null && Array.IndexOf(keyCols, c) >= 0) continue;
+                if (SheetState.Text(SheetState.Get(modArr, r, c)).Length > 0) return true;
+            }
+            return false;
+        }
+
+        private static ChangeItem RowInfo(ref int seq, string file, string sheet, int row, string rowKey, ChangeStatus status, string note)
+        {
+            ChangeItem info = new ChangeItem();
+            info.Seq = ++seq;
+            info.FileName = file;
+            info.SheetName = sheet;
+            info.Row = row;
+            info.Col = 0;
+            info.RowKey = rowKey;
+            info.Status = status;
+            info.Note = note;
+            return info;
+        }
+
+        // Position mode: the base row's text labels must reappear at the same place in the modified row.
+        // Returns a description of the first difference, or null when the row lines up.
+        private static string RowLabelMismatch(SheetState st, object[,] modArr, int modRow, int baseRow, int[] invMap, MergeOptions opt)
+        {
+            for (int bc = 1; bc <= st.BaseCols; bc++)
+            {
+                string b = st.OriginalText(baseRow, bc);
+                if (b.Length == 0 || st.IsFormula(baseRow, bc)) continue;
+                double d;
+                if (CompareRules.TryNumber(b, out d)) continue;       // 숫자는 데이터 값, 기준 글자가 아님
+                int mc = bc < invMap.Length ? invMap[bc] : 0;
+                if (mc == 0) continue;                               // 수정본에 없는 열은 확인할 수 없음
+                string m = SheetState.Text(SheetState.Get(modArr, modRow, mc));
+                if (!CompareRules.Same(m, b, opt))
+                {
+                    return string.Format("{0}{1}: 원본 '{2}' / 수정본 '{3}' (수정본 {4}행) - 기준 글자가 달라 이 행은 채우지 않음",
+                        ChangeItem.ColumnLetter(bc), baseRow, b, m.Length > 0 ? m : "(빈 칸)", modRow);
+                }
+            }
+            return null;
+        }
+
         private static void LogPlanSummary(MergeResult result, LogHandler logger)
         {
-            int planned = 0, newRowCells = 0, conflictKept = 0, formula = 0, missing = 0;
+            int planned = 0, newRowCells = 0, conflictKept = 0, formula = 0, missing = 0, guarded = 0, notInBase = 0, misaligned = 0;
             HashSet<string> newRows = new HashSet<string>();
             foreach (ChangeItem it in result.Items)
             {
@@ -1326,11 +1624,17 @@ namespace ExcelDiffAggregator
                     case ChangeStatus.ConflictKept: conflictKept++; break;
                     case ChangeStatus.FormulaProtected: formula++; break;
                     case ChangeStatus.MissingInMod: missing++; break;
+                    case ChangeStatus.BaseProtected: guarded++; break;
+                    case ChangeStatus.NotInBase: notInBase++; break;
+                    case ChangeStatus.Misaligned: misaligned++; break;
                 }
             }
             string msg = string.Format("📋 분석 결과: 변경 예정 {0}칸 (새 행 {1}개) · 충돌로 기존 값 유지 {2}칸 · 수식 보호 {3}칸",
                 planned, newRows.Count, conflictKept, formula);
             if (missing > 0) msg += string.Format(" · 수정본에 없는 행 {0}건", missing);
+            if (guarded > 0) msg += string.Format(" · 원본 보호 {0}칸", guarded);
+            if (notInBase > 0) msg += string.Format(" · 원본에 없는 행 {0}건(추가 안 함)", notInBase);
+            if (misaligned > 0) msg += string.Format(" · 기준 불일치 행 {0}건", misaligned);
             if (logger != null) logger(msg);
             DebugLog.Write("DEBUG", msg);
         }
@@ -1344,6 +1648,7 @@ namespace ExcelDiffAggregator
             dynamic wb = null;
             dynamic wsDetail = null;
             dynamic wsSummary = null;
+            dynamic wsDash = null;
             try
             {
                 wb = excel.Workbooks.Add();
@@ -1351,6 +1656,17 @@ namespace ExcelDiffAggregator
                 wsDetail.Name = "변경내역";
                 wsSummary = wb.Worksheets.Add(wsDetail);   // inserted before → becomes the first sheet
                 wsSummary.Name = "요약";
+                wsDash = wb.Worksheets.Add(wsSummary);     // dashboard first: it is what the reader sees on opening
+                wsDash.Name = "대시보드";
+                try
+                {
+                    WriteDashboardSheet(wsDash, ResultSummary.From(result, opt), logger);
+                }
+                catch (Exception exDash)
+                {
+                    if (logger != null) logger("  ⚠️ 보고서 대시보드 시트 작성 실패(나머지 보고서는 정상): " + exDash.Message);
+                    DebugLog.Error("보고서 대시보드 시트 실패", exDash);
+                }
 
                 List<object[]> summary = new List<object[]>();
                 summary.Add(new object[] { "항목", "내용" });
@@ -1361,7 +1677,12 @@ namespace ExcelDiffAggregator
                 {
                     summary.Add(new object[] { string.Format("수정본 {0}", i + 1), mods[i] });
                 }
-                summary.Add(new object[] { "비교 방식", opt.UseKeyMatching ? string.Format("키 열 [{0}] · 머리글 {1}행", opt.KeyColumns.Trim(), opt.HeaderRow) : "같은 위치(행·열)" });
+                summary.Add(new object[] { "원본 보호", opt.FillEmptyOnly ? "사용 (값 있는 칸·머리글·기준열 변경 안 함, 빈 칸만 채움, 행 추가 안 함)" : "사용 안 함 (덮어쓰기)" });
+                summary.Add(new object[] { "비교 방식", opt.UseKeyMatching ? string.Format("키 열 [{0}]", opt.KeyColumns.Trim()) : (opt.AutoLayout ? "양식 자동 인식" : "같은 위치(행·열)") });
+                foreach (string layout in result.Layouts)
+                {
+                    summary.Add(new object[] { "시트 인식", layout });
+                }
                 summary.Add(new object[] { "충돌 처리 규칙", PolicyText(opt.ConflictPolicy) });
                 summary.Add(new object[] { "수식 칸 보호", opt.ProtectFormulas ? "사용" : "사용 안 함" });
                 summary.Add(new object[] { "비교 규칙", CompareRules.Describe(opt) });
@@ -1374,6 +1695,9 @@ namespace ExcelDiffAggregator
                 summary.Add(new object[] { "충돌로 기존 값 유지", result.Count(ChangeStatus.ConflictKept).ToString() });
                 summary.Add(new object[] { "수식 보호로 건너뜀", result.Count(ChangeStatus.FormulaProtected).ToString() });
                 summary.Add(new object[] { "수정본에 없는 행", result.Count(ChangeStatus.MissingInMod).ToString() });
+                summary.Add(new object[] { "원본 보호로 건너뜀", result.Count(ChangeStatus.BaseProtected).ToString() });
+                summary.Add(new object[] { "원본에 없는 행 (추가 안 함)", result.Count(ChangeStatus.NotInBase).ToString() });
+                summary.Add(new object[] { "기준 불일치 행", result.Count(ChangeStatus.Misaligned).ToString() });
                 summary.Add(new object[] { "반영 실패", result.Count(ChangeStatus.Failed).ToString() });
                 summary.Add(new object[] { "백업 파일", result.BackupPath ?? "(백업 안 함)" });
                 WriteTable(wsSummary, summary);
@@ -1389,6 +1713,7 @@ namespace ExcelDiffAggregator
                 }
                 WriteTable(wsDetail, detail);
 
+                try { wsDash.Activate(); } catch {}
                 wb.SaveAs(path, 51);
                 if (logger != null) logger("📄 변경 내역 보고서 저장: " + System.IO.Path.GetFileName(path));
                 DebugLog.Write("DEBUG", "보고서 저장: " + path + " (항목 " + result.Items.Count + "건)");
@@ -1396,6 +1721,7 @@ namespace ExcelDiffAggregator
             }
             finally
             {
+                if ((object)wsDash != null) { try { Marshal.ReleaseComObject((object)wsDash); } catch {} }
                 if ((object)wsSummary != null) { try { Marshal.ReleaseComObject((object)wsSummary); } catch {} }
                 if ((object)wsDetail != null) { try { Marshal.ReleaseComObject((object)wsDetail); } catch {} }
                 if ((object)wb != null)
@@ -1404,6 +1730,163 @@ namespace ExcelDiffAggregator
                     try { Marshal.ReleaseComObject((object)wb); } catch {}
                 }
             }
+        }
+
+        private static int Ole(string hex)
+        {
+            return ColorTranslator.ToOle(ColorTranslator.FromHtml(hex));
+        }
+
+        // Report sheet 1: status line, key numbers, per-file table + stacked bar chart, detected sheet layouts
+        private static void WriteDashboardSheet(dynamic ws, ResultSummary s, LogHandler logger)
+        {
+            try { ws.Activate(); ws.Application.ActiveWindow.DisplayGridlines = false; } catch {}
+
+            ws.Cells[1, 1].Value2 = "취합 결과 대시보드";
+            ws.Cells[1, 1].Font.Size = 16;
+            ws.Cells[1, 1].Font.Bold = true;
+            ws.Cells[2, 1].Value2 = string.Format("원본: {0}   ·   실행 시각: {1:yyyy-MM-dd HH:mm:ss}{2}",
+                System.IO.Path.GetFileName(s.BasePath), DateTime.Now, s.FillEmptyOnly ? "   ·   원본 보호 사용 (값 있는 칸·머리글·기준열 변경 안 함)" : "");
+            ws.Cells[2, 1].Font.Color = Ole("#64748B");
+
+            bool review = s.NeedsReview;
+            List<string> notes = s.ReviewNotes();
+            string status = (review ? "⚠️ 확인 필요 — " : "✅ 정상 완료 — ") + s.Headline + (notes.Count > 0 ? "  (" + string.Join(" · ", notes.ToArray()) + ")" : "");
+            dynamic statusRange = ws.Range[ws.Cells[3, 1], ws.Cells[3, 6]];
+            try
+            {
+                statusRange.Merge();
+                statusRange.Value2 = status;
+                statusRange.Font.Bold = true;
+                statusRange.Font.Color = Ole(review ? "#92400E" : "#3730A3");
+                statusRange.Interior.Color = Ole(review ? "#FFFBEB" : "#EEF2FF");
+                statusRange.RowHeight = 24;
+                statusRange.VerticalAlignment = -4108;   // xlCenter
+            }
+            finally { try { Marshal.ReleaseComObject((object)statusRange); } catch {} }
+
+            // Key numbers
+            int row = 5;
+            object[,] kpi = {
+                { "지표", "값", "설명" },
+                { "채운 칸", s.Filled, "원본의 빈 칸에 반영한 칸" },
+                { "원본 보호 (값 있는 칸·머리글·기준열)", s.BaseProtected, "수정본 값이 달라도 원본을 그대로 둔 칸" },
+                { "수식 보호", s.FormulaProtected, "원본 수식 칸이라 쓰지 않은 칸" },
+                { "충돌 - 기존 값 유지", s.ConflictKept, "여러 파일이 다른 값을 보내 앞 파일 값을 유지" },
+                { "충돌 - 나중 파일 값으로 대체", s.Superseded, "같은 칸에 나중 파일 값이 들어감" },
+                { "원본에 없는 행", s.NotInBase, "추가하지 않음" },
+                { "기준 불일치 행", s.Misaligned, "같은 위치의 기준 글자가 달라 채우지 않음" },
+                { "미리보기에서 제외", s.Excluded, "" },
+                { "반영 실패", s.Failed, "" },
+                { "비교 규칙으로 같은 값", s.RuleSame, "공백·숫자 형식만 다른 값" },
+                { "제외 열이라 건너뜀", s.ExcludedColumns, "" }
+            };
+            PutBlock(ws, row, 1, kpi, true);
+            dynamic filledCell = ws.Cells[row + 1, 2];
+            try { filledCell.Font.Bold = true; filledCell.Font.Color = Ole("#6366F1"); } finally { try { Marshal.ReleaseComObject((object)filledCell); } catch {} }
+            row += kpi.GetLength(0) + 2;
+
+            // Per-file table (numbers, so the chart can use it)
+            int fileHeader = row;
+            int n = s.Files.Count;
+            object[,] files = new object[n + 1, 6];
+            files[0, 0] = "수정본 파일"; files[0, 1] = "채움"; files[0, 2] = "원본 보호"; files[0, 3] = "충돌"; files[0, 4] = "건너뛴 행"; files[0, 5] = "합계";
+            for (int i = 0; i < n; i++)
+            {
+                ResultSummary.FileStat f = s.Files[i];
+                files[i + 1, 0] = f.Name;
+                files[i + 1, 1] = f.Filled;
+                files[i + 1, 2] = f.Protected;
+                files[i + 1, 3] = f.Conflict;
+                files[i + 1, 4] = f.SkippedRows;
+                files[i + 1, 5] = f.Total;
+            }
+            PutBlock(ws, fileHeader, 1, files, true);
+            row += n + 3;
+
+            // Detected layouts
+            object[,] sheets = new object[Math.Max(1, s.Sheets.Count) + 1, 3];
+            sheets[0, 0] = "시트"; sheets[0, 1] = "인식 결과 (머리글 행 · 기준열)"; sheets[0, 2] = "채운 칸";
+            if (s.Sheets.Count == 0) { sheets[1, 0] = "(없음)"; sheets[1, 1] = ""; sheets[1, 2] = 0; }
+            for (int i = 0; i < s.Sheets.Count; i++)
+            {
+                sheets[i + 1, 0] = s.Sheets[i].Name;
+                sheets[i + 1, 1] = s.Sheets[i].Layout;
+                sheets[i + 1, 2] = s.Sheets[i].Filled;
+            }
+            PutBlock(ws, row, 1, sheets, true);
+
+            SetWidth(ws, 1, 38);
+            SetWidth(ws, 2, 12);
+            SetWidth(ws, 3, 12);
+            SetWidth(ws, 4, 10);
+            SetWidth(ws, 5, 10);
+            SetWidth(ws, 6, 10);
+
+            if (n == 0) return;
+
+            // Stacked bar chart, one bar per file, first file on top
+            dynamic chartObjects = null, chartObject = null, anchor = null, source = null;
+            try
+            {
+                anchor = ws.Cells[5, 8];
+                double left = Convert.ToDouble(anchor.Left), top = Convert.ToDouble(anchor.Top);
+                chartObjects = ws.ChartObjects();
+                chartObject = chartObjects.Add(left, top, 520, Math.Min(420, 90 + 34 * n));
+                dynamic chart = chartObject.Chart;
+                source = ws.Range[ws.Cells[fileHeader, 1], ws.Cells[fileHeader + n, 5]];
+                chart.ChartType = 58;                     // xlBarStacked
+                chart.SetSourceData(source, 2);           // xlColumns
+                chart.HasTitle = true;
+                chart.ChartTitle.Text = "파일별 결과";
+                string[] colors = { "#6366F1", "#94A3B8", "#F59E0B", "#EC4899" };
+                for (int k = 1; k <= 4; k++)
+                {
+                    try { chart.SeriesCollection(k).Format.Fill.ForeColor.RGB = Ole(colors[k - 1]); } catch {}
+                }
+                try { chart.Axes(1).ReversePlotOrder = true; } catch {}   // xlCategory
+                try { chart.ChartGroups(1).GapWidth = 60; } catch {}
+            }
+            catch (Exception exChart)
+            {
+                if (logger != null) logger("  ⚠️ 보고서 차트 생성 실패(표는 정상): " + exChart.Message);
+                DebugLog.Error("보고서 차트 생성 실패", exChart);
+            }
+            finally
+            {
+                if ((object)source != null) { try { Marshal.ReleaseComObject((object)source); } catch {} }
+                if ((object)chartObject != null) { try { Marshal.ReleaseComObject((object)chartObject); } catch {} }
+                if ((object)chartObjects != null) { try { Marshal.ReleaseComObject((object)chartObjects); } catch {} }
+                if ((object)anchor != null) { try { Marshal.ReleaseComObject((object)anchor); } catch {} }
+            }
+        }
+
+        private static void PutBlock(dynamic ws, int row, int col, object[,] data, bool header)
+        {
+            int rows = data.GetLength(0), cols = data.GetLength(1);
+            dynamic rng = ws.Range[ws.Cells[row, col], ws.Cells[row + rows - 1, col + cols - 1]];
+            dynamic head = header ? ws.Range[ws.Cells[row, col], ws.Cells[row, col + cols - 1]] : null;
+            try
+            {
+                rng.Value2 = data;
+                rng.Borders.Color = Ole("#E2E8F0");
+                if (header)
+                {
+                    head.Font.Bold = true;
+                    head.Interior.Color = Ole("#F1F5F9");
+                }
+            }
+            finally
+            {
+                if ((object)head != null) { try { Marshal.ReleaseComObject((object)head); } catch {} }
+                try { Marshal.ReleaseComObject((object)rng); } catch {}
+            }
+        }
+
+        private static void SetWidth(dynamic ws, int col, double width)
+        {
+            dynamic c = ws.Columns[col];
+            try { c.ColumnWidth = width; } catch {} finally { try { Marshal.ReleaseComObject((object)c); } catch {} }
         }
 
         // Writes rows as text in one call (text format keeps values like "001" intact), bold header, sensible widths

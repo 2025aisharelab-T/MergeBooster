@@ -18,7 +18,10 @@ namespace ExcelDiffAggregator
         ConflictKept,     // 충돌 규칙(첫 파일 우선, 사용자 선택)으로 기존 값 유지
         FormulaProtected, // 원본 칸에 수식이 있어 건너뜀
         MissingInMod,     // 키 열 매칭: 원본에는 있지만 수정본에 없는 행 (정보용)
-        Failed            // 반영 중 오류
+        Failed,           // 반영 중 오류
+        BaseProtected,    // 원본 보호: 원본에 값이 있는 칸, 머리글 행, 기준열은 바꾸지 않음
+        NotInBase,        // 원본 보호: 원본에 없는 행이라 추가하지 않음 (행 정보)
+        Misaligned        // 기준 불일치: 같은 위치의 기준 글자가 원본과 달라 이 행은 채우지 않음 (행 정보)
     }
 
     // One proposed change from one modified file to one cell of the base workbook
@@ -81,6 +84,9 @@ namespace ExcelDiffAggregator
                 case ChangeStatus.FormulaProtected: return "수식 보호로 건너뜀";
                 case ChangeStatus.MissingInMod: return "수정본에 없는 행";
                 case ChangeStatus.Failed: return "반영 실패";
+                case ChangeStatus.BaseProtected: return "원본 보호로 건너뜀";
+                case ChangeStatus.NotInBase: return "원본에 없는 행 (추가 안 함)";
+                case ChangeStatus.Misaligned: return "기준 불일치로 건너뜀";
             }
             return status.ToString();
         }
@@ -119,7 +125,7 @@ namespace ExcelDiffAggregator
         public object[,] Values;    // 원본 값 (Excel 범위 배열, 1부터)
         public int Rows;
         public int Cols;
-        public int HeaderRow;       // 키 열 매칭일 때 머리글 행 (0 = 없음)
+        public int HeaderRow;       // 머리글 행 (0 = 없음)
 
         public string OriginalText(int r, int c)
         {
@@ -142,9 +148,18 @@ namespace ExcelDiffAggregator
         public int BackupKeepCount = 10;    // 자동 백업 보관 개수 (0 이하 = 정리 안 함)
         public ConflictPolicy ConflictPolicy = ConflictPolicy.LastWins;
 
+        // 원본 보호: 원본에 값·수식이 있는 칸, 머리글 행, 기준열은 절대 쓰지 않고 빈 칸만 채움.
+        // 원본에 없는 행도 추가하지 않음. false = 예전 동작(다른 값이면 덮어쓰고 새 키는 행 추가)
+        public bool FillEmptyOnly = true;
+
+        // 양식 자동 인식: 시트마다 머리글 행과 기준열을 값만 보고 찾음.
+        // KeyColumns를 적으면 그 열을 기준열로 쓰고, HeaderRow가 0이면 머리글 행도 자동으로 찾음.
+        // false = 예전 동작(KeyColumns가 비면 같은 위치끼리 비교, HeaderRow 0은 1로 봄)
+        public bool AutoLayout = true;
+
         // 1단계: 키 열 매칭 / 수식 보호
-        public string KeyColumns = "";      // 비우면 같은 위치(행·열)끼리 비교
-        public int HeaderRow = 1;
+        public string KeyColumns = "";      // 비우면 자동 인식 (AutoLayout=false면 같은 위치끼리 비교)
+        public int HeaderRow = 0;           // 0 = 자동
         public bool ProtectFormulas = true;
 
         // 2단계: 미리보기 / 보고서
@@ -180,6 +195,8 @@ namespace ExcelDiffAggregator
         public string ReportPath;
         public int RuleSameCells;       // 비교 규칙 덕분에 '같은 값'으로 보고 건너뛴 칸
         public int ExcludedColumnCells; // 비교 제외 열이라 건너뛴 칸 (값이 달랐던 칸만)
+        public List<string> Layouts = new List<string>();
+        public TimeSpan Elapsed;                            // 취합 전체 소요 시간 (미리보기 대기 포함)   // 시트별 인식 결과 (예: "[시트1] 머리글 1행 · 기준열 A(행정구역)")
 
         public int Count(ChangeStatus status)
         {
@@ -200,6 +217,12 @@ namespace ExcelDiffAggregator
         public int FormulaCount;
         public int NextNewRow;
         public bool KeyError;
+        public int HeaderTop;                       // 머리글 블록 첫 행 (0 = 머리글 없음)
+        public int HeaderRow;                       // 머리글 블록 마지막 행 (0 = 머리글 없음)
+        public bool KeyMode;                        // 기준열로 행을 맞춤 (false = 같은 위치)
+        public bool KeyFillDown;                    // 세로 병합된 앞쪽 기준열은 위 값을 이어받음
+        public HashSet<int> KeyColSet = new HashSet<int>();
+        public string LayoutText = "";
         public string[] HeaderByCol = new string[0];
         public Dictionary<string, int> BaseHeader = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         public int[] BaseKeyCols;
@@ -252,6 +275,12 @@ namespace ExcelDiffAggregator
             if (Formula == null) return false;
             if (r < 0 || r > Formula.GetUpperBound(0) || c < 0 || c > Formula.GetUpperBound(1)) return false;
             return Formula[r, c];
+        }
+
+        // 원본 보호 대상: 머리글 블록, 기준열 (값이 비어 있어도 쓰지 않음)
+        public bool IsStructure(int r, int c)
+        {
+            return (HeaderRow > 0 && r <= HeaderRow) || KeyColSet.Contains(c);
         }
 
         public string HeaderText(int c)

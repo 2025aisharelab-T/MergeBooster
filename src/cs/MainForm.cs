@@ -792,6 +792,43 @@ namespace ExcelDiffAggregator
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
         private static extern int SetWindowTheme(IntPtr hWnd, string appName, string idList);
 
+        // Grey example text laid over an empty box (call after the box is added to its panel).
+        // It is a separate label, so it is never part of box.Text and never used as a value.
+        private static Label SetPlaceholder(TextBox box, string text)
+        {
+            Control host = box.Parent;
+            Label hint = new Label
+            {
+                Text = text,
+                AutoSize = false,
+                Padding = Padding.Empty,
+                TextAlign = box.TextAlign == HorizontalAlignment.Center ? ContentAlignment.MiddleCenter : ContentAlignment.MiddleLeft,
+                Font = box.Font,
+                ForeColor = ColorTranslator.FromHtml("#A0AEC0"),
+                BackColor = box.BackColor,
+                Cursor = Cursors.IBeam
+            };
+            host.Controls.Add(hint);
+            hint.BringToFront();
+            // Fill the rounded panel (inside its border) and center both the hint and the box
+            // vertically, recomputed on layout so DPI scaling cannot push them off-center.
+            Action place = () =>
+            {
+                int inset = 2;
+                hint.Bounds = new Rectangle(inset, inset, host.ClientSize.Width - inset * 2, host.ClientSize.Height - inset * 2);
+                box.Top = (host.ClientSize.Height - box.Height) / 2;
+            };
+            host.Layout += (s, e) => place();
+            host.Resize += (s, e) => place();
+            place();
+            Action refresh = () => hint.Visible = box.Text.Length == 0 && !box.Focused;
+            hint.Click += (s, e) => box.Focus();
+            box.GotFocus += (s, e) => refresh();
+            box.LostFocus += (s, e) => refresh();
+            box.TextChanged += (s, e) => refresh();
+            return hint;
+        }
+
         private PathField txtBasePath;
         private CheckedListBox lstModFiles;
         private Label lblModEmpty;
@@ -801,6 +838,7 @@ namespace ExcelDiffAggregator
         private CheckBox chkAutoBackup;
         private SoftComboBox cboConflictPolicy;
         private TextBox txtKeyColumns;
+        private MergeOptions lastRunOptions;   // 결과 대시보드에 원본 경로·수정본 순서를 넘기기 위해 보관
         private NumericUpDown numHeaderRow;
         private CheckBox chkProtectFormulas;
         private CheckBox chkPreview;
@@ -1105,7 +1143,7 @@ namespace ExcelDiffAggregator
             this.Controls.Add(grpMod);
 
             // Group 3: Options Card
-            SoftPanel grpOpts = createCard(378, 256);
+            SoftPanel grpOpts = createCard(378, 284);
             Label lblGrp3Title = createCardTitle("3. 취합 및 비교 세부 옵션");
 
             // Row 1: sheet name and conflict policy
@@ -1193,74 +1231,37 @@ namespace ExcelDiffAggregator
             };
             new ToolTip().SetToolTip(chkAutoBackup, "취합 전에 원본을 같은 폴더에 원본이름_backup_날짜_시간.xlsx 로 복사합니다.");
 
-            // Row 3: key column matching + formula protection
-            Label lblKey = new Label { Text = "키 열", Location = new Point(20, 136), AutoSize = true, Font = new Font("맑은 고딕", 9F, FontStyle.Regular), ForeColor = colTextMuted };
-            SoftPanel pnlTxtKey = new SoftPanel
-            {
-                Location = new Point(88, 128),
-                Size = new Size(252, 34),
-                BorderRadius = 8,
-                BorderColor = colSecondaryBorder,
-                BackColor = colBg
-            };
-            txtKeyColumns = new TextBox
-            {
-                Text = "",
-                Location = new Point(10, 9),
-                Size = new Size(232, 18),
-                TextAlign = HorizontalAlignment.Center,
-                Font = new Font("맑은 고딕", 9F),
-                BackColor = colBg,
-                BorderStyle = BorderStyle.None
-            };
-            pnlTxtKey.Controls.Add(txtKeyColumns);
-            string keyTip = "같은 행을 찾는 기준 열입니다.\n머리글 이름(예: 사번) 또는 열 문자(예: A), 여러 개는 쉼표로 (예: 시군구,읍면동).\n비워 두면 같은 위치(행·열)끼리 비교합니다.";
             ToolTip optTip = new ToolTip { AutoPopDelay = 15000 };
-            optTip.SetToolTip(txtKeyColumns, keyTip);
-            optTip.SetToolTip(lblKey, keyTip);
+            Font optFont = new Font("맑은 고딕", 9F, FontStyle.Regular);
 
-            Label lblHeaderRow = new Label { Text = "머리글 행", Location = new Point(356, 136), AutoSize = true, Font = new Font("맑은 고딕", 9F, FontStyle.Regular), ForeColor = colTextMuted };
-            numHeaderRow = new NumericUpDown
-            {
-                Location = new Point(446, 132),
-                Size = new Size(64, 24),
-                Minimum = 1,
-                Maximum = 100,
-                Value = 1,
-                Font = new Font("맑은 고딕", 9F),
-                TextAlign = HorizontalAlignment.Center
-            };
-            optTip.SetToolTip(numHeaderRow, "키 열 매칭에서 열 이름이 적힌 행 번호입니다. 이 행 위쪽(제목 등)은 비교하지 않습니다.");
-
-            chkProtectFormulas = new CheckBox { Text = "수식 칸 보호", Checked = true, Location = new Point(530, 134), AutoSize = true, Font = new Font("맑은 고딕", 9F, FontStyle.Regular), ForeColor = colTextDark };
+            // Row 3: what happens when results are written
+            chkProtectFormulas = new CheckBox { Text = "수식 칸 보호", Checked = true, Location = new Point(22, 134), AutoSize = true, Font = optFont, ForeColor = colTextDark };
             optTip.SetToolTip(chkProtectFormulas, "원본에 수식(=SUM 등)이 있는 칸은 수정본 값으로 덮어쓰지 않습니다.");
-
-            // Row 4: preview + report
-            chkPreview = new CheckBox { Text = "반영 전 미리보기", Checked = true, Location = new Point(22, 176), AutoSize = true, Font = new Font("맑은 고딕", 9F, FontStyle.Regular), ForeColor = colTextDark };
+            chkPreview = new CheckBox { Text = "반영 전 미리보기", Checked = true, Location = new Point(150, 134), AutoSize = true, Font = optFont, ForeColor = colTextDark };
             optTip.SetToolTip(chkPreview, "원본에 쓰기 전에 변경 목록을 보여 주고, 반영할 항목을 고르게 합니다.");
-            chkReport = new CheckBox { Text = "변경 내역 보고서 생성", Checked = true, Location = new Point(176, 176), AutoSize = true, Font = new Font("맑은 고딕", 9F, FontStyle.Regular), ForeColor = colTextDark };
+            chkReport = new CheckBox { Text = "변경 내역 보고서 생성", Checked = true, Location = new Point(300, 134), AutoSize = true, Font = optFont, ForeColor = colTextDark };
             optTip.SetToolTip(chkReport, "원본 폴더에 원본이름_취합내역_날짜_시간.xlsx 를 만들어 칸별 변경·충돌·건너뜀 내역을 남깁니다.");
             Label lblBackupKeep = new Label
             {
                 Text = "자동 백업은 최근 10개만 보관",
-                Location = new Point(446, 178),
-                Size = new Size(230, 18),
+                Location = new Point(476, 136),
+                Size = new Size(200, 18),
                 TextAlign = ContentAlignment.MiddleRight,
                 Font = new Font("맑은 고딕", 8.5F, FontStyle.Regular),
                 ForeColor = colTextMuted
             };
 
-            // Row 5: comparison rules (only decide what counts as "changed"; the modified value is written as-is)
-            Label lblRules = new Label { Text = "비교 규칙", Location = new Point(20, 222), AutoSize = true, Font = new Font("맑은 고딕", 9F, FontStyle.Regular), ForeColor = colTextMuted };
-            chkIgnoreSpace = new CheckBox { Text = "공백 무시", Checked = true, Location = new Point(88, 220), AutoSize = true, Font = new Font("맑은 고딕", 9F, FontStyle.Regular), ForeColor = colTextDark };
+            // Row 4: comparison rules (only decide what counts as "changed"; the modified value is written as-is)
+            Label lblRules = new Label { Text = "비교 규칙", Location = new Point(20, 178), AutoSize = true, Font = optFont, ForeColor = colTextMuted };
+            chkIgnoreSpace = new CheckBox { Text = "공백 무시", Checked = true, Location = new Point(88, 176), AutoSize = true, Font = optFont, ForeColor = colTextDark };
             optTip.SetToolTip(chkIgnoreSpace, "띄어쓰기·줄바꿈·특수 공백만 다른 값은 같은 값으로 봅니다. (예: 홍 길동 = 홍길동)\n키 열 값에도 적용됩니다.");
-            chkIgnoreCase = new CheckBox { Text = "대소문자 무시", Checked = false, Location = new Point(178, 220), AutoSize = true, Font = new Font("맑은 고딕", 9F, FontStyle.Regular), ForeColor = colTextDark };
+            chkIgnoreCase = new CheckBox { Text = "대소문자 무시", Checked = false, Location = new Point(182, 176), AutoSize = true, Font = optFont, ForeColor = colTextDark };
             optTip.SetToolTip(chkIgnoreCase, "영문 대소문자만 다른 값은 같은 값으로 봅니다. (예: abc = ABC)\n키 열 값에도 적용됩니다.");
-            chkCompareNumbers = new CheckBox { Text = "숫자 값 비교, 오차", Checked = true, Location = new Point(290, 220), AutoSize = true, Font = new Font("맑은 고딕", 9F, FontStyle.Regular), ForeColor = colTextDark };
+            chkCompareNumbers = new CheckBox { Text = "숫자 값 비교 · 허용 오차", Checked = true, Location = new Point(300, 176), AutoSize = true, Font = optFont, ForeColor = colTextDark };
             numTolerance = new NumericUpDown
             {
-                Location = new Point(418, 218),
-                Size = new Size(70, 24),
+                Location = new Point(476, 174),
+                Size = new Size(76, 24),
                 Minimum = 0,
                 Maximum = 1000000,
                 DecimalPlaces = 2,
@@ -1269,42 +1270,83 @@ namespace ExcelDiffAggregator
                 Font = new Font("맑은 고딕", 9F),
                 TextAlign = HorizontalAlignment.Right
             };
-            string numTip = "숫자는 표시 형식이 아니라 값으로 비교합니다. (예: 1,000 = 1000, 10% = 0.1)\n오른쪽 칸은 허용 오차입니다. 0.5로 두면 100과 100.4는 같은 값으로 봅니다.\n0이면 형식 차이와 아주 작은 계산 오차만 무시합니다.";
+            string numTip = "숫자는 표시 형식이 아니라 값으로 비교합니다. (예: 1,000 = 1000, 10% = 0.1)\n허용 오차를 0.5로 두면 100과 100.4는 같은 값으로 봅니다.\n0이면 형식 차이와 아주 작은 계산 오차만 무시합니다.";
             optTip.SetToolTip(chkCompareNumbers, numTip);
             optTip.SetToolTip(numTolerance, numTip);
             chkCompareNumbers.CheckedChanged += (s, e) => numTolerance.Enabled = chkCompareNumbers.Checked;
 
-            Label lblExclude = new Label { Text = "제외 열", Location = new Point(500, 222), AutoSize = true, Font = new Font("맑은 고딕", 9F, FontStyle.Regular), ForeColor = colTextMuted };
-            SoftPanel pnlTxtExclude = new SoftPanel
+            // Row 5: key column + excluded columns side by side, header row on the right
+            Func<int, int, SoftPanel> inputPanel = (x, width) => new SoftPanel
             {
-                Location = new Point(552, 214),
-                Size = new Size(124, 34),
+                Location = new Point(x, 212),
+                Size = new Size(width, 34),
                 BorderRadius = 8,
                 BorderColor = colSecondaryBorder,
                 BackColor = colBg
             };
-            txtExcludeCols = new TextBox
+            Func<int, TextBox> inputBox = width => new TextBox
             {
                 Text = "",
-                Location = new Point(8, 9),
-                Size = new Size(108, 18),
+                Location = new Point(10, 9),
+                Size = new Size(width - 20, 18),
                 TextAlign = HorizontalAlignment.Center,
                 Font = new Font("맑은 고딕", 9F),
                 BackColor = colBg,
                 BorderStyle = BorderStyle.None
             };
+
+            Label lblKey = new Label { Text = "키 열", Location = new Point(20, 220), AutoSize = true, Font = optFont, ForeColor = colTextMuted };
+            SoftPanel pnlTxtKey = inputPanel(88, 200);
+            txtKeyColumns = inputBox(200);
+            pnlTxtKey.Controls.Add(txtKeyColumns);
+            SetPlaceholder(txtKeyColumns, "비우면 자동 인식");
+            string keyTip = "같은 행을 찾는 기준 열입니다. 비워 두면 시트마다 자동으로 찾습니다.\n(값이 모두 다른 열, 없으면 시군구+읍면동처럼 여러 열 조합)\n직접 정하려면 머리글 이름(예: 사번) 또는 열 문자(예: A), 여러 개는 쉼표로.\n기준열은 원본 값을 바꾸지 않습니다.";
+            optTip.SetToolTip(txtKeyColumns, keyTip);
+            optTip.SetToolTip(lblKey, keyTip);
+
+            Label lblExclude = new Label { Text = "제외 열", Location = new Point(304, 220), AutoSize = true, Font = optFont, ForeColor = colTextMuted };
+            SoftPanel pnlTxtExclude = inputPanel(360, 176);
+            txtExcludeCols = inputBox(176);
             pnlTxtExclude.Controls.Add(txtExcludeCols);
-            string exTip = "비교·반영하지 않을 열입니다. 이 열은 수정본 값이 달라도 원본 값을 그대로 둡니다.\n머리글 이름(예: 비고) 또는 열 문자(예: H), 여러 개는 쉼표로 (예: 비고,담당자).\n머리글 이름은 '머리글 행'에서 찾습니다.";
+            SetPlaceholder(txtExcludeCols, "예: 비고, 담당자");
+            string exTip = "수정본 값이 달라도 원본 값을 그대로 둘 열입니다. (예: 제출자 메모, 관리자 전용 열)\n머리글 이름(예: 비고) 또는 열 문자(예: H), 여러 개는 쉼표로.\n비워 두면 모든 열을 비교합니다. 칸 안의 회색 글씨는 예시일 뿐 적용되지 않습니다.";
             optTip.SetToolTip(txtExcludeCols, exTip);
             optTip.SetToolTip(lblExclude, exTip);
 
+            Label lblHeaderRow = new Label { Text = "머리글 행", Location = new Point(552, 220), AutoSize = true, Font = optFont, ForeColor = colTextMuted };
+            numHeaderRow = new NumericUpDown
+            {
+                Location = new Point(616, 216),
+                Size = new Size(60, 24),
+                Minimum = 0,
+                Maximum = 100,
+                Value = 0,
+                Font = new Font("맑은 고딕", 9F),
+                TextAlign = HorizontalAlignment.Center
+            };
+            string headerTip = "열 이름이 적힌 행 번호입니다. 0이면 시트마다 자동으로 찾습니다 (제목 행·다단 머리글 포함).\n머리글 행과 그 위쪽은 원본 값을 바꾸지 않습니다.";
+            optTip.SetToolTip(numHeaderRow, headerTip);
+            optTip.SetToolTip(lblHeaderRow, headerTip);
+
+            // Row 6: one-line explanation for the two optional columns
+            Label lblKeyHelp = new Label
+            {
+                Text = "원본에 값이 있는 칸·머리글·기준열은 바꾸지 않고 빈 칸만 채움   ·   키 열 비움 / 머리글 행 0 = 자동 인식",
+                Location = new Point(20, 254),
+                Size = new Size(656, 18),
+                Font = new Font("맑은 고딕", 8.5F, FontStyle.Regular),
+                ForeColor = colTextMuted,
+                AutoEllipsis = true
+            };
+
             grpOpts.Controls.AddRange(new Control[] {
-                lblRules, chkIgnoreSpace, chkIgnoreCase, chkCompareNumbers, numTolerance, lblExclude, pnlTxtExclude,
                 lblGrp3Title, lblSheet, pnlTxtSheet, lblConflict, cboConflictPolicy,
                 chkHighlight, yellowChip, mintChip, blueChip, pinkChip, purpleChip,
                 chkComment, chkAutoBackup,
-                lblKey, pnlTxtKey, lblHeaderRow, numHeaderRow, chkProtectFormulas,
-                chkPreview, chkReport, lblBackupKeep
+                chkProtectFormulas, chkPreview, chkReport, lblBackupKeep,
+                lblRules, chkIgnoreSpace, chkIgnoreCase, chkCompareNumbers, numTolerance,
+                lblKey, pnlTxtKey, lblExclude, pnlTxtExclude, lblHeaderRow, numHeaderRow,
+                lblKeyHelp
             });
             this.Controls.Add(grpOpts);
 
@@ -1313,7 +1355,7 @@ namespace ExcelDiffAggregator
             {
                 Text = "선택한 수정본 파일(들) 순차 취합 실행",
                 ButtonImage = null,
-                Location = new Point(24, 646),
+                Location = new Point(24, 674),
                 Size = new Size(360, 44),
                 BorderRadius = 22,
                 NormalColor = colPrimary,
@@ -1329,7 +1371,7 @@ namespace ExcelDiffAggregator
             {
                 Text = "원본 메모 & 음영 일괄 제거",
                 ButtonImage = null,
-                Location = new Point(392, 646),
+                Location = new Point(392, 674),
                 Size = new Size(212, 44),
                 BorderRadius = 22,
                 NormalColor = colDangerBg,
@@ -1347,7 +1389,7 @@ namespace ExcelDiffAggregator
             {
                 Text = "전체 비우기",
                 ButtonImage = null,
-                Location = new Point(612, 646),
+                Location = new Point(612, 674),
                 Size = new Size(108, 44),
                 BorderRadius = 22,
                 NormalColor = colSecondaryBg,
@@ -1369,7 +1411,7 @@ namespace ExcelDiffAggregator
             // Progress: always visible (grey while idle) so the layout does not jump when a job starts
             progressBar = new SoftProgressBar
             {
-                Location = new Point(24, 702),
+                Location = new Point(24, 730),
                 Size = new Size(696, 28),
                 Font = new Font("맑은 고딕", 9F, FontStyle.Regular)
             };
@@ -1379,8 +1421,8 @@ namespace ExcelDiffAggregator
             // macOS Terminal Panel (#0F172A Slate-900 Dark Terminal)
             SoftTerminalPanel pnlConsole = new SoftTerminalPanel
             {
-                Location = new Point(24, 740),
-                Size = new Size(696, 160),
+                Location = new Point(24, 768),
+                Size = new Size(696, 132),
                 BorderRadius = 14,
                 BackColor = colConsoleBg
             };
@@ -1388,7 +1430,7 @@ namespace ExcelDiffAggregator
             txtLog = new TextBox
             {
                 Location = new Point(14, 42),
-                Size = new Size(668, 106),
+                Size = new Size(668, 78),
                 Multiline = true,
                 ScrollBars = ScrollBars.Vertical,
                 ReadOnly = true,
@@ -1530,6 +1572,8 @@ namespace ExcelDiffAggregator
             options.HighlightColorOle = highlightColor;
             options.AutoBackup = autoBackup;
             options.ConflictPolicy = conflictPolicy;
+            options.FillEmptyOnly = true;
+            options.AutoLayout = true;
             options.KeyColumns = txtKeyColumns.Text.Trim();
             options.HeaderRow = (int)numHeaderRow.Value;
             options.ProtectFormulas = chkProtectFormulas.Checked;
@@ -1546,6 +1590,7 @@ namespace ExcelDiffAggregator
                 basePath, string.Join(" ; ", modPaths), sheetName, highlight, highlightColor, comment, autoBackup, conflictPolicy,
                 options.KeyColumns, options.HeaderRow, options.ProtectFormulas, chkPreview.Checked, options.CreateReport));
 
+            lastRunOptions = options;
             worker.RunWorkerAsync(options);
         }
 
@@ -1643,23 +1688,23 @@ namespace ExcelDiffAggregator
                 progressBar.SetProgress(ProgressState.Done, 100, "취합 완료 · 총 " + count + "개 셀 반영" + newRows);
                 AppendLog("🎉 취합 완료! 총 " + count + "개 셀 변경사항 누적 반영됨." + newRows);
 
-                string message = "취합이 완료되었습니다.\n\n반영된 칸: " + count + "개" + (result.NewRows > 0 ? "\n새로 추가된 행: " + result.NewRows + "개" : "");
-                int kept = result.Count(ChangeStatus.ConflictKept), formula = result.Count(ChangeStatus.FormulaProtected), excluded = result.Count(ChangeStatus.Excluded);
-                if (kept > 0) message += "\n충돌로 기존 값 유지: " + kept + "칸";
-                if (formula > 0) message += "\n수식 보호로 건너뜀: " + formula + "칸";
-                if (excluded > 0) message += "\n미리보기에서 제외: " + excluded + "칸";
-
-                if (!string.IsNullOrEmpty(result.ReportPath) && System.IO.File.Exists(result.ReportPath))
+                ResultSummary summary = ResultSummary.From(result, lastRunOptions);
+                if (summary.NeedsReview)
                 {
-                    message += "\n\n변경 내역 보고서:\n" + System.IO.Path.GetFileName(result.ReportPath) + "\n\n보고서를 지금 여시겠습니까?";
-                    if (MessageBox.Show(message, "완료", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                    AppendLog("⚠️ 확인할 항목: " + string.Join(" · ", summary.ReviewNotes().ToArray()));
+                }
+                try
+                {
+                    using (ResultDashboardDialog dlg = new ResultDashboardDialog(summary, OpenExcelFile))
                     {
-                        OpenExcelFile(result.ReportPath);
+                        dlg.ShowDialog(this);
                     }
                 }
-                else
+                catch (Exception exDash)
                 {
-                    MessageBox.Show(message, "완료", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    // The dashboard is only a view: if it fails, still tell the user the merge result
+                    DebugLog.Error("결과 대시보드 표시 실패", exDash);
+                    MessageBox.Show("취합이 완료되었습니다.\n\n" + summary.Headline, "완료", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
         }
