@@ -18,6 +18,15 @@ namespace ExcelDiffAggregator.Tests
             else { Failures++; Console.WriteLine("  FAIL  " + what); }
         }
 
+        // Checks that need a sample file nobody has checked in: printed, not counted as pass or fail
+        private static void Skip(string what)
+        {
+            Console.WriteLine("  SKIP  " + what);
+        }
+
+        // Modified file C (same values as B, regions in another order). Optional: not in the repository.
+        private const string SampleC = "연령별인구현황_C 원본변경.xlsx";
+
         // 1-based grid like Excel's Value2 array; null = empty cell
         private static object[,] Grid(params object[][] rows)
         {
@@ -412,11 +421,18 @@ namespace ExcelDiffAggregator.Tests
             object[,] pop = XlsxReader.ReadFirstSheet(Path.Combine(dir, Path.Combine("data", "연령별인구현황_원본.xlsx")), out mask, out sheet);
             object[,] a = XlsxReader.ReadFirstSheet(Path.Combine(dir, "연령별인구현황_A.xlsx"), out dummy, out sheet);
             object[,] b = XlsxReader.ReadFirstSheet(Path.Combine(dir, "연령별인구현황_B.xlsx"), out dummy, out sheet);
-            object[,] cMod = XlsxReader.ReadFirstSheet(Path.Combine(dir, "연령별인구현황_C 원본변경.xlsx"), out dummy, out sheet);
-
             int cellsAB, cellsAC;
             List<ChangeItem> ab = Plan(pop, mask, OfflineOptions(), out layout, "A.xlsx", a, "B.xlsx", b);
             object[,] gAB = Apply(pop, ab, out cellsAB);
+            Check(layout == "머리글 1행 · 기준열 A(행정구역)", "A+B 인식: " + layout);
+            Check(WritesOnFilled(pop, ab) == 0, "A+B: 원본 칸(머리글·행정구역)에 쓰는 항목 0개");
+            Check(Cell(gAB, 2, 1) == "전국  (0000000000)" && Cell(gAB, 2, 2) == "51111158", "A+B: 2행 전국에 전국 총인구 51111158 (실제 " + Cell(gAB, 2, 2) + ")");
+            Check(cellsAB == 110, "채운 칸 A+B " + cellsAB + " (기대 110)");
+            Check(gAB.GetUpperBound(0) == pop.GetUpperBound(0), "A+B: 행 추가 없음 (원본 " + pop.GetUpperBound(0) + "행)");
+
+            string cPath = Path.Combine(dir, SampleC);
+            if (!File.Exists(cPath)) { Skip(SampleC + " 없음: 행 순서가 바뀐 C 검사는 건너뜀"); return; }
+            object[,] cMod = XlsxReader.ReadFirstSheet(cPath, out dummy, out sheet);
             List<ChangeItem> ac = Plan(pop, mask, OfflineOptions(), out layout, "A.xlsx", a, "C.xlsx", cMod);
             object[,] gAC = Apply(pop, ac, out cellsAC);
             Check(layout == "머리글 1행 · 기준열 A(행정구역)", "인식: " + layout);
@@ -459,10 +475,15 @@ namespace ExcelDiffAggregator.Tests
             string src = Path.Combine(sampleDir, Path.Combine("data", "연령별인구현황_원본.xlsx"));
             string a = Path.Combine(sampleDir, "연령별인구현황_A.xlsx");
             string b = Path.Combine(sampleDir, "연령별인구현황_B.xlsx");
-            string cFile = Path.Combine(sampleDir, "연령별인구현황_C 원본변경.xlsx");
-            if (!File.Exists(a) || !File.Exists(b) || !File.Exists(cFile))
+            string cFile = Path.Combine(sampleDir, SampleC);
+            if (!File.Exists(a) || !File.Exists(b))
             {
-                Check(false, "수정본 A/B/C 파일이 프로젝트 폴더에 없음");
+                Check(false, "수정본 A/B 파일이 프로젝트 폴더에 없음");
+                return;
+            }
+            if (!File.Exists(cFile))
+            {
+                Skip(SampleC + " 없음: A+B와 A+C를 비교하는 Excel 검사는 건너뜀");
                 return;
             }
 
@@ -593,7 +614,8 @@ namespace ExcelDiffAggregator.Tests
             string sheet, layout;
             object[,] pop = XlsxReader.ReadFirstSheet(Path.Combine(dir, Path.Combine("data", "연령별인구현황_원본.xlsx")), out mask, out sheet);
             object[,] a = XlsxReader.ReadFirstSheet(Path.Combine(dir, "연령별인구현황_A.xlsx"), out dummy, out sheet);
-            object[,] cMod = XlsxReader.ReadFirstSheet(Path.Combine(dir, "연령별인구현황_C 원본변경.xlsx"), out dummy, out sheet);
+            if (!File.Exists(Path.Combine(dir, SampleC))) { Skip(SampleC + " 없음: 결과 대시보드 숫자 검사는 건너뜀"); return; }
+            object[,] cMod = XlsxReader.ReadFirstSheet(Path.Combine(dir, SampleC), out dummy, out sheet);
             object[,] posMod = Grid(R("항목", "결과"), R("비상구", "양호"));
 
             MergeResult result = new MergeResult();
