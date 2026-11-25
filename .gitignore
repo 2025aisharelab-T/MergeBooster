@@ -29,6 +29,5 @@ venv/
 .claude/settings.local.json
 .vscode/
 
-# Runtime debug logs and packaged release folder
+# Runtime debug logs (also MergeBooster/logs/); the release folder MergeBooster/ itself is tracked
 logs/
-/final/

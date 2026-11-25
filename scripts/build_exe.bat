@@ -13,13 +13,14 @@ if not exist "%CSC%" (
 
 if %ERRORLEVEL% equ 0 (
     echo Build successful! Created MergeBooster.exe
-    if not exist final mkdir final
-    copy /Y MergeBooster.exe final\MergeBooster.exe > nul
+    rem Release folder (tracked in git, synced to the USB copy by the post-commit hook)
+    if not exist MergeBooster\ mkdir MergeBooster
+    copy /Y MergeBooster.exe MergeBooster\MergeBooster.exe > nul
     if errorlevel 1 (
-        echo Error: failed to copy to final\MergeBooster.exe
+        echo Error: failed to copy to MergeBooster\MergeBooster.exe
         exit /b 1
     )
-    echo Copied to final\MergeBooster.exe
+    echo Copied to MergeBooster\MergeBooster.exe
 ) else (
     echo Build failed with error code %ERRORLEVEL%
     exit /b %ERRORLEVEL%
