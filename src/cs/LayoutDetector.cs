@@ -354,6 +354,30 @@ namespace ExcelDiffAggregator
             return keys;
         }
 
+        // For user-chosen key columns: inherit the value above in front columns (vertically merged group labels)
+        // only when that gives fewer duplicate keys than reading every cell as it is
+        public static bool ChooseFillDown(object[,] a, int headerRow, int rows, int[] keyCols, MergeOptions opt)
+        {
+            if (keyCols == null || keyCols.Length < 2) return false;
+            int dupFill = CountDuplicateKeys(BuildKeys(a, headerRow + 1, rows, keyCols, true, opt), headerRow + 1, rows);
+            int dupPlain = CountDuplicateKeys(BuildKeys(a, headerRow + 1, rows, keyCols, false, opt), headerRow + 1, rows);
+            return dupFill < dupPlain;
+        }
+
+        // Rows whose key already appeared above (empty keys are not counted)
+        public static int CountDuplicateKeys(string[] keys, int first, int last)
+        {
+            HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
+            int dup = 0;
+            for (int r = Math.Max(first, 1); r <= last && r < keys.Length; r++)
+            {
+                string k = keys[r];
+                if (string.IsNullOrEmpty(k)) continue;
+                if (!seen.Add(k)) dup++;
+            }
+            return dup;
+        }
+
         // ---------- aligning a modified file ----------
 
         // Finds the modified file's header row: the row (with the same number of header levels) whose labels

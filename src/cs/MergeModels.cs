@@ -134,6 +134,46 @@ namespace ExcelDiffAggregator
         }
     }
 
+    // 시트별 기준열 지정 방식 (기준파일 대시보드에서 정함)
+    public enum SheetKeyMode
+    {
+        Auto,       // 자동 인식 (메인 화면 키 열 입력값이 있으면 그 값)
+        Columns,    // 직접 고른 열을 기준열로 사용
+        Position    // 기준열 없이 같은 위치(행·열)끼리 비교
+    }
+
+    // One base sheet's layout chosen by the user in the base-file dashboard; overrides the global key/header options
+    public class SheetSetting
+    {
+        public int HeaderRow;                    // 0 = 자동 (메인 화면 머리글 행 값 또는 자동 인식)
+        public SheetKeyMode KeyMode = SheetKeyMode.Auto;
+        public int[] KeyCols = new int[0];       // KeyMode == Columns 일 때의 열 번호 (1부터, 오름차순)
+
+        public bool IsDefault
+        {
+            get { return HeaderRow <= 0 && (KeyMode == SheetKeyMode.Auto || (KeyMode == SheetKeyMode.Columns && (KeyCols == null || KeyCols.Length == 0))); }
+        }
+
+        public SheetSetting Clone()
+        {
+            return new SheetSetting { HeaderRow = HeaderRow, KeyMode = KeyMode, KeyCols = KeyCols != null ? (int[])KeyCols.Clone() : new int[0] };
+        }
+
+        public string Describe()
+        {
+            string key;
+            if (KeyMode == SheetKeyMode.Position) key = "같은 위치";
+            else if (KeyMode == SheetKeyMode.Columns && KeyCols != null && KeyCols.Length > 0)
+            {
+                List<string> letters = new List<string>();
+                foreach (int c in KeyCols) letters.Add(ChangeItem.ColumnLetter(c));
+                key = string.Join("+", letters.ToArray());
+            }
+            else key = "자동";
+            return HeaderRow > 0 ? string.Format("{0} (머리글 {1}행)", key, HeaderRow) : key;
+        }
+    }
+
     // Called on the merge thread with the planned items; return false to cancel the whole merge
     public delegate bool PreviewHandler(List<ChangeItem> plannedItems);
 
@@ -179,6 +219,16 @@ namespace ExcelDiffAggregator
         public double NumberTolerance = 0;      // |a-b| ≤ 오차면 같은 값 (0 = 형식 차이·부동소수 오차만 무시)
         public string ExcludeColumns = "";      // 비교·반영하지 않을 열: 머리글 이름 또는 열 문자, 쉼표로 구분
 
+        // 기준파일 대시보드에서 시트별로 정한 머리글 행·기준열 (시트 이름 → 설정). 없는 시트는 위의 공통 설정을 따름
+        public Dictionary<string, SheetSetting> SheetSettings = new Dictionary<string, SheetSetting>(StringComparer.Ordinal);
+
+        public SheetSetting SettingFor(string sheetName)
+        {
+            SheetSetting s;
+            if (SheetSettings != null && sheetName != null && SheetSettings.TryGetValue(sheetName, out s) && s != null && !s.IsDefault) return s;
+            return null;
+        }
+
         public bool UseKeyMatching
         {
             get { return KeyColumns != null && KeyColumns.Trim().Length > 0; }
@@ -201,6 +251,7 @@ namespace ExcelDiffAggregator
         public string ReportPath;
         public int RuleSameCells;       // 비교 규칙 덕분에 '같은 값'으로 보고 건너뛴 칸
         public int ExcludedColumnCells; // 비교 제외 열이라 건너뛴 칸 (값이 달랐던 칸만)
+        public int AlreadySameCells;    // 수정본 값이 원본과 이미 똑같아 바꿀 필요가 없던 데이터 칸
         public List<string> Layouts = new List<string>();
         public TimeSpan Elapsed;    // 취합 전체 소요 시간 (미리보기 대기 포함)
         public bool ExcelLost;      // 반영 중 Excel 연결이 끊겨 중단함 (원본 저장 안 함)
@@ -241,6 +292,7 @@ namespace ExcelDiffAggregator
         public HashSet<int> ExcludedCols = new HashSet<int>();     // 원본 기준 비교 제외 열
         public int RuleSame;
         public int ExcludedSkipped;
+        public int AlreadySame;                     // 수정본 값이 원본과 이미 같은 데이터 칸 (머리글·기준열 제외)
         public Dictionary<long, object> Overlay = new Dictionary<long, object>();
         public Dictionary<long, string> TouchedBy = new Dictionary<long, string>();
         public dynamic Ws;                          // 반영 단계에서만 열어 둠

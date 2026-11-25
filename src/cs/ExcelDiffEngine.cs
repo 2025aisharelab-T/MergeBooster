@@ -86,7 +86,7 @@ namespace ExcelDiffAggregator
             }
         }
 
-        private static dynamic OpenWorkbook(dynamic excel, string filePath, bool readOnly)
+        internal static dynamic OpenWorkbook(dynamic excel, string filePath, bool readOnly)
         {
             filePath = System.IO.Path.GetFullPath(filePath);
             if (!System.IO.File.Exists(filePath))
@@ -134,7 +134,7 @@ namespace ExcelDiffAggregator
             }
         }
 
-        private static void GetSheetBounds(dynamic ws, out int maxRow, out int maxCol)
+        internal static void GetSheetBounds(dynamic ws, out int maxRow, out int maxCol)
         {
             maxRow = 1;
             maxCol = 1;
@@ -163,7 +163,7 @@ namespace ExcelDiffAggregator
             }
         }
 
-        private static object[,] GetRangeValueArray(dynamic ws, int rMax, int cMax)
+        internal static object[,] GetRangeValueArray(dynamic ws, int rMax, int cMax)
         {
             if (rMax < 1 || cMax < 1) return new object[2, 2];
 
@@ -386,6 +386,8 @@ namespace ExcelDiffAggregator
                         logger("🧭 양식 자동 인식: 시트마다 머리글 행과 기준열을 찾아 행·열을 맞춥니다");
                     else
                         logger("📍 같은 위치(행·열)끼리 비교");
+                    string sheetSets = DescribeSheetSettings(opt);
+                    if (sheetSets.Length > 0) logger("📋 대시보드에서 시트별로 지정한 기준: " + sheetSets);
                     if (opt.ProtectFormulas) logger("🧮 수식 칸 보호 사용: 원본에 수식이 있는 칸은 바꾸지 않습니다.");
                     if (opt.HasCompareRules) logger("📏 비교 규칙: " + CompareRules.Describe(opt));
                 }
@@ -470,6 +472,7 @@ namespace ExcelDiffAggregator
                                 try { Marshal.ReleaseComObject((object)wsMod); } catch {}
                             }
 
+                            int sameBefore = st.AlreadySame;
                             int sheetPlanned = AnalyzeSheet(st, modArr, modFileName, opt, result.Items, ref seq, ref userRememberedChoice,
                                 logger, tracker, sheetStart, sheetSpan, sheetLabel);
                             filePlanned += sheetPlanned;
@@ -478,6 +481,11 @@ namespace ExcelDiffAggregator
                             if (logger != null && isAutoAllSheets)
                             {
                                 logger(string.Format("    ├ 시트 [{0}]: {1}개 칸 변경 예정", sName, sheetPlanned));
+                            }
+                            int sameNow = st.AlreadySame - sameBefore;
+                            if (logger != null && sheetPlanned == 0 && sameNow > 0)
+                            {
+                                logger(string.Format("    ℹ️ 시트 [{0}]: 수정본 값 {1}칸이 원본과 이미 같아 바꿀 칸이 없습니다", sName, sameNow));
                             }
                         }
 
@@ -504,6 +512,7 @@ namespace ExcelDiffAggregator
                     if (sst == null) continue;
                     result.Layouts.Add(string.Format("[{0}] {1}", sst.Name, sst.LayoutText));
                     result.RuleSameCells += sst.RuleSame;
+                    result.AlreadySameCells += sst.AlreadySame;
                     result.ExcludedColumnCells += sst.ExcludedSkipped;
                     result.SampleRows += sst.SampleRows.Count;
                 }
@@ -511,6 +520,10 @@ namespace ExcelDiffAggregator
                 if (logger != null && (result.RuleSameCells > 0 || result.ExcludedColumnCells > 0))
                 {
                     logger(string.Format("📏 비교 규칙으로 같은 값 처리 {0}칸 · 제외 열이라 건너뜀 {1}칸", result.RuleSameCells, result.ExcludedColumnCells));
+                }
+                if (logger != null && planned.Count == 0 && result.AlreadySameCells > 0)
+                {
+                    logger(string.Format("ℹ️ 바꿀 칸이 없습니다: 수정본 값 {0}칸이 원본에 이미 들어 있습니다. 이미 취합한 원본이면 백업 파일이나 빈 원본으로 다시 해 보세요.", result.AlreadySameCells));
                 }
 
                 // ===== STEP 2: preview (user picks what to apply) =====
@@ -934,12 +947,25 @@ namespace ExcelDiffAggregator
             }
         }
 
-        private static void CloseWorkbook(ref dynamic wb)
+        internal static void CloseWorkbook(ref dynamic wb)
         {
             if ((object)wb == null) return;
             try { wb.Close(false); } catch { }
             try { Marshal.ReleaseComObject((object)wb); } catch { }
             wb = null;
+        }
+
+        // "직원=B, 요약=같은 위치" for the sheets whose layout was set in the base-file dashboard ("" when none)
+        internal static string DescribeSheetSettings(MergeOptions opt)
+        {
+            if (opt == null || opt.SheetSettings == null) return "";
+            List<string> parts = new List<string>();
+            foreach (KeyValuePair<string, SheetSetting> kv in opt.SheetSettings)
+            {
+                if (kv.Value == null || kv.Value.IsDefault) continue;
+                parts.Add(kv.Key + "=" + kv.Value.Describe());
+            }
+            return string.Join(", ", parts.ToArray());
         }
 
         private static string NormalizeSheetName(string s)
@@ -1118,10 +1144,20 @@ namespace ExcelDiffAggregator
         private static void ResolveLayout(SheetState st, MergeOptions opt, LogHandler logger)
         {
             int cols = st.BaseCols;
-            bool userKey = opt.UseKeyMatching;
+            SheetSetting sheetSet = opt.SettingFor(st.Name);
+            bool sheetCols = sheetSet != null && sheetSet.KeyMode == SheetKeyMode.Columns && sheetSet.KeyCols != null && sheetSet.KeyCols.Length > 0;
+            bool sheetPosition = sheetSet != null && sheetSet.KeyMode == SheetKeyMode.Position;
+            bool sheetHeader = sheetSet != null && sheetSet.HeaderRow > 0;
+            bool userKey = opt.UseKeyMatching && !sheetCols && !sheetPosition;
             int top = 0, header = 0;
 
-            if (!opt.AutoLayout)
+            if (sheetHeader)
+            {
+                // Chosen in the base-file dashboard for this sheet only
+                header = Math.Min(sheetSet.HeaderRow, Math.Max(1, st.BaseRows));
+                top = header;
+            }
+            else if (!opt.AutoLayout)
             {
                 // Legacy: the header row only matters for key matching
                 if (userKey) { header = Math.Max(1, opt.HeaderRow); top = header; }
@@ -1141,11 +1177,31 @@ namespace ExcelDiffAggregator
             st.HeaderByCol = LayoutDetector.BuildLabels(st.BaseArr, top, header, cols);
             st.BaseHeader = LayoutDetector.LabelMap(st.HeaderByCol);
 
-            if (userKey)
+            if (sheetPosition)
+            {
+                // The user chose "no key column" for this sheet: rows are matched by position
+            }
+            else if (sheetCols)
+            {
+                List<int> chosen = new List<int>();
+                foreach (int c in sheetSet.KeyCols) if (c >= 1 && c <= cols && !chosen.Contains(c)) chosen.Add(c);
+                chosen.Sort();
+                if (chosen.Count == 0)
+                {
+                    st.KeyError = true;
+                    if (logger != null) logger(string.Format("    ❌ 원본 시트 [{0}]에 대시보드에서 지정한 기준열이 없어 이 시트는 건너뜁니다.", st.Name));
+                    st.LayoutText = "지정한 기준열을 찾지 못해 건너뜀";
+                    return;
+                }
+                st.BaseKeyCols = chosen.ToArray();
+                st.KeyFillDown = LayoutDetector.ChooseFillDown(st.BaseArr, st.HeaderRow, st.BaseRows, st.BaseKeyCols, opt);
+                st.KeyMode = true;
+            }
+            else if (userKey)
             {
                 st.BaseKeyCols = ResolveKeyColumns(opt.KeyColumns, st.BaseHeader);
                 // Detected header did not hold the typed names: look for the single row that does
-                if (st.BaseKeyCols == null && opt.AutoLayout && opt.HeaderRow <= 0)
+                if (st.BaseKeyCols == null && opt.AutoLayout && opt.HeaderRow <= 0 && !sheetHeader)
                 {
                     for (int r = 1; r <= Math.Min(st.BaseRows, 30) && st.BaseKeyCols == null; r++)
                     {
@@ -1223,7 +1279,7 @@ namespace ExcelDiffAggregator
                 KeyCols = st.KeyMode ? st.BaseKeyCols : null,
                 KeyFillDown = st.KeyFillDown
             };
-            st.LayoutText = LayoutDetector.Describe(layout, st.HeaderByCol);
+            st.LayoutText = LayoutDetector.Describe(layout, st.HeaderByCol) + (sheetSet != null ? " [대시보드 지정]" : "");
             if (logger != null) logger(string.Format("    🧭 시트 [{0}] 인식: {1}", st.Name, st.LayoutText));
             DebugLog.Write("DEBUG", string.Format("양식 인식 [{0}] {1} (키 {2}개)", st.Name, st.LayoutText, st.KeyIndex.Count));
         }
@@ -1252,7 +1308,7 @@ namespace ExcelDiffAggregator
             return null;
         }
 
-        private static bool[,] GetFormulaMask(dynamic ws, int rMax, int cMax, out int count)
+        internal static bool[,] GetFormulaMask(dynamic ws, int rMax, int cMax, out int count)
         {
             count = 0;
             bool[,] mask = new bool[rMax + 1, cMax + 1];
@@ -1582,7 +1638,11 @@ namespace ExcelDiffAggregator
                     if (vMod.Length == 0) continue;           // 빈 칸은 반영하지 않음 (기존 동작)
 
                     string vCur = st.CurrentText(baseRow, bc);
-                    if (vMod == vCur) continue;
+                    if (vMod == vCur)
+                    {
+                        if (baseRow > st.HeaderRow && !st.KeyColSet.Contains(bc)) st.AlreadySame++;
+                        continue;
+                    }
 
                     if (st.ExcludedCols.Contains(bc))
                     {
@@ -1880,6 +1940,7 @@ namespace ExcelDiffAggregator
                 }
                 summary.Add(new object[] { "원본 보호", opt.FillEmptyOnly ? "사용 (값 있는 칸·머리글·기준열 변경 안 함, 빈 칸만 채움, 행 추가 안 함)" : "사용 안 함 (덮어쓰기)" });
                 summary.Add(new object[] { "비교 방식", opt.UseKeyMatching ? string.Format("키 열 [{0}]", opt.KeyColumns.Trim()) : (opt.AutoLayout ? "양식 자동 인식" : "같은 위치(행·열)") });
+                if (DescribeSheetSettings(opt).Length > 0) summary.Add(new object[] { "시트별 지정 기준", DescribeSheetSettings(opt) });
                 foreach (string layout in result.Layouts)
                 {
                     summary.Add(new object[] { "시트 인식", layout });

@@ -17,6 +17,13 @@ namespace ExcelDiffAggregator.Tests
             if (only == "ui")
             {
                 MergeFeatureTests.RenderUi(Path.Combine(root, "ui"));
+                DashboardTests.RenderUi(Path.Combine(root, "ui"));
+                return;
+            }
+            if (only == "dashboard")
+            {
+                DashboardTests.RunOffline();
+                ReportFeatureResults();
                 return;
             }
             // No Excel needed: detection unit tests + the analysis code on real sample files
@@ -26,6 +33,7 @@ namespace ExcelDiffAggregator.Tests
                 BaseProtectionTests.RunOffline();
                 BaseProtectionTests.RunSampleAndOverwrite();
                 BaseProtectionTests.RunSummary();
+                DashboardTests.RunOffline();
                 ReportFeatureResults();
                 return;
             }
@@ -38,6 +46,7 @@ namespace ExcelDiffAggregator.Tests
                 BaseProtectionTests.RunOffline();
                 BaseProtectionTests.RunSampleAndOverwrite();
                 BaseProtectionTests.RunSummary();
+                DashboardTests.RunOffline();
                 BaseProtectionTests.RunProtect(xlp, root);
                 ReportFeatureResults();
                 return;

@@ -708,7 +708,7 @@ namespace ExcelDiffAggregator.Tests
         }
 
         // Child controls only paint once the window is really shown, so show it briefly, pump messages, then capture
-        private static void Capture(Form form, string file)
+        internal static void Capture(Form form, string file)
         {
             form.StartPosition = FormStartPosition.Manual;
             form.Location = new Point(20, 20);

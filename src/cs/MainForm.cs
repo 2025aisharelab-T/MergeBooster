@@ -842,7 +842,14 @@ namespace ExcelDiffAggregator
         private NumericUpDown numHeaderRow;
         private CheckBox chkProtectFormulas;
         private CheckBox chkPreview;
-        private CheckBox chkOverwrite;
+        private RadioButton rdoFillEmpty;
+        private RadioButton rdoUpdate;
+        private SoftButton btnAnalyzeBase;
+        private Label lblBaseSettings;
+        private BackgroundWorker analyzeWorker;
+        // 기준파일 대시보드에서 정한 시트별 기준열·머리글 행 (sheetSettingsPath 파일에만 적용)
+        private Dictionary<string, SheetSetting> sheetSettings = new Dictionary<string, SheetSetting>(StringComparer.Ordinal);
+        private string sheetSettingsPath = "";
         private CheckBox chkIgnoreSpace;
         private CheckBox chkIgnoreCase;
         private CheckBox chkCompareNumbers;
@@ -890,7 +897,7 @@ namespace ExcelDiffAggregator
             this.AutoScaleDimensions = new SizeF(96F, 96F);
             this.AutoScaleMode = AutoScaleMode.Dpi;
             this.Text = "머지부스터 (Merge Booster)";
-            this.ClientSize = new Size(744, 924);
+            this.ClientSize = new Size(744, 964);
             this.FormBorderStyle = FormBorderStyle.FixedSingle; // 창 크기 고정 원복!
             this.MaximizeBox = false;                       // 최대화 버튼 비활성화 원복!
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -993,7 +1000,7 @@ namespace ExcelDiffAggregator
             SoftPanel pnlTxtBase = new SoftPanel
             {
                 Location = new Point(20, 42),
-                Size = new Size(300, 36),
+                Size = new Size(212, 36),
                 BorderRadius = 10,
                 BorderColor = colSecondaryBorder,
                 BackColor = colBg
@@ -1001,7 +1008,7 @@ namespace ExcelDiffAggregator
             txtBasePath = new PathField
             {
                 Location = new Point(12, 6),
-                Size = new Size(276, 24),
+                Size = new Size(188, 24),
                 Font = new Font("맑은 고딕", 9F),
                 BackColor = colBg,
                 ForeColor = colTextDark,
@@ -1010,22 +1017,55 @@ namespace ExcelDiffAggregator
             };
             pnlTxtBase.Controls.Add(txtBasePath);
 
-            SoftButton btnSelectBase = createSecondaryButton("찾아보기...", new Point(328, 42), new Size(112, 36));
+            SoftButton btnSelectBase = createSecondaryButton("찾아보기...", new Point(240, 42), new Size(96, 36));
             btnSelectBase.Click += (s, e) => {
                 OpenFileDialog dlg = new OpenFileDialog { Filter = "Excel Files|*.xlsx;*.xlsm;*.xls" };
                 if (dlg.ShowDialog() == DialogResult.OK) txtBasePath.Text = dlg.FileName;
             };
 
-            SoftButton btnOpenBase = createSecondaryButton("엑셀 열기", new Point(448, 42), new Size(112, 36));
+            btnAnalyzeBase = new SoftButton
+            {
+                Text = "기준파일 분석",
+                Location = new Point(344, 42),
+                Size = new Size(124, 36),
+                BorderRadius = 10,
+                NormalColor = ColorTranslator.FromHtml("#EEF2FF"),
+                HoverColor = ColorTranslator.FromHtml("#E0E7FF"),
+                BorderColor = ColorTranslator.FromHtml("#A5B4FC"),
+                BorderThickness = 1,
+                ForeColor = colPrimaryHover,
+                Font = new Font("맑은 고딕", 9F, FontStyle.Bold)
+            };
+            btnAnalyzeBase.Click += BtnAnalyzeBase_Click;
+            new ToolTip { AutoPopDelay = 15000 }.SetToolTip(btnAnalyzeBase,
+                "기준파일 대시보드를 엽니다.\n시트별 구조, 열별 빈 칸, 수식·샘플값, 기준열 상태를 확인하고\n시트마다 기준열과 머리글 행을 직접 정할 수 있습니다.");
+
+            SoftButton btnOpenBase = createSecondaryButton("엑셀 열기", new Point(476, 42), new Size(96, 36));
             btnOpenBase.Click += (s, e) => {
                 OpenExcelFile(txtBasePath.Text);
             };
 
-            btnRestore = createSecondaryButton("백업 복원", new Point(568, 42), new Size(108, 36));
+            btnRestore = createSecondaryButton("백업 복원", new Point(580, 42), new Size(96, 36));
             btnRestore.Click += BtnRestore_Click;
             new ToolTip().SetToolTip(btnRestore, "자동 백업 목록에서 골라 원본을 이전 상태로 되돌립니다.");
 
-            grpBase.Controls.AddRange(new Control[] { lblGrp1Title, pnlTxtBase, btnSelectBase, btnOpenBase, btnRestore });
+            lblBaseSettings = new Label
+            {
+                Text = "",
+                Font = new Font("맑은 고딕", 8.5F, FontStyle.Regular),
+                ForeColor = colPrimaryHover,
+                Location = new Point(260, 15),
+                Size = new Size(416, 18),
+                TextAlign = ContentAlignment.MiddleRight,
+                AutoEllipsis = true
+            };
+            txtBasePath.TextChanged += (s, e) =>
+            {
+                // Per-sheet settings belong to the file they were made for
+                if (!string.Equals(txtBasePath.Text, sheetSettingsPath, StringComparison.OrdinalIgnoreCase)) ClearSheetSettings();
+            };
+
+            grpBase.Controls.AddRange(new Control[] { lblGrp1Title, lblBaseSettings, pnlTxtBase, btnSelectBase, btnAnalyzeBase, btnOpenBase, btnRestore });
             this.Controls.Add(grpBase);
 
             // Group 2: Target Modified Files Card
@@ -1144,7 +1184,7 @@ namespace ExcelDiffAggregator
             this.Controls.Add(grpMod);
 
             // Group 3: Options Card
-            SoftPanel grpOpts = createCard(378, 284);
+            SoftPanel grpOpts = createCard(378, 324);
             Label lblGrp3Title = createCardTitle("3. 취합 및 비교 세부 옵션");
 
             // Row 1: sheet name and conflict policy
@@ -1242,23 +1282,28 @@ namespace ExcelDiffAggregator
             optTip.SetToolTip(chkPreview, "원본에 쓰기 전에 변경 목록을 보여 주고, 반영할 항목을 고르게 합니다.");
             chkReport = new CheckBox { Text = "변경 내역 보고서 생성", Checked = true, Location = new Point(300, 134), AutoSize = true, Font = optFont, ForeColor = colTextDark };
             optTip.SetToolTip(chkReport, "원본 폴더에 원본이름_취합내역_날짜_시간.xlsx 를 만들어 칸별 변경·충돌·건너뜀 내역을 남깁니다.");
-            chkOverwrite = new CheckBox { Text = "수정값도 반영 (덮어쓰기)", Checked = false, Location = new Point(476, 134), AutoSize = true, Font = optFont, ForeColor = colTextDark };
-            optTip.SetToolTip(chkOverwrite,
-                "끄면(기본): 원본의 빈 칸만 채웁니다. 원본에 값이 있는 칸은 그대로 둡니다.\n" +
-                "켜면: 원본에 값이 있어도 수정본 값이 다르면 바꿉니다.\n" +
-                "머리글·기준열·순번 열·수식 칸은 켜도 바꾸지 않고, 원본에 없는 행도 추가하지 않습니다.\n" +
-                "박oo(6), 010-0000-0000 같은 샘플값이 남은 행은 꺼져 있어도 수정값으로 바꿉니다.");
+            // Row 4: fill mode (empty cells only / also update changed values)
+            const string fillTip = "원본의 빈 칸만 채웁니다. 원본에 값이 있는 칸은 그대로 둡니다.\n박oo(6), 010-0000-0000 같은 샘플값이 남은 행은 수정값으로 바꿉니다.";
+            const string updateTip = "원본에 값이 있어도 수정본 값이 다르면 바꿉니다.\n머리글·기준열·순번 열·수식 칸은 바꾸지 않고, 원본에 없는 행도 추가하지 않습니다.\n수정본의 빈 칸으로 원본 값을 지우지는 않습니다.";
+            Label lblFillMode = new Label { Text = "반영 방식", Location = new Point(20, 178), AutoSize = true, Font = optFont, ForeColor = colTextMuted };
+            Panel pnlFillMode = new Panel { Location = new Point(86, 172), Size = new Size(400, 26), BackColor = colSurface };
+            rdoFillEmpty = new RadioButton { Text = "빈 칸만 채우기", Checked = true, Location = new Point(2, 3), AutoSize = true, Font = optFont, ForeColor = colTextDark };
+            rdoUpdate = new RadioButton { Text = "변경값도 업데이트", Checked = false, Location = new Point(132, 3), AutoSize = true, Font = optFont, ForeColor = colTextDark };
+            pnlFillMode.Controls.AddRange(new Control[] { rdoFillEmpty, rdoUpdate });
+            optTip.SetToolTip(rdoFillEmpty, fillTip);
+            optTip.SetToolTip(rdoUpdate, updateTip);
+            optTip.SetToolTip(lblFillMode, fillTip + "\n\n" + updateTip);
 
             // Row 4: comparison rules (only decide what counts as "changed"; the modified value is written as-is)
-            Label lblRules = new Label { Text = "비교 규칙", Location = new Point(20, 178), AutoSize = true, Font = optFont, ForeColor = colTextMuted };
-            chkIgnoreSpace = new CheckBox { Text = "공백 무시", Checked = true, Location = new Point(88, 176), AutoSize = true, Font = optFont, ForeColor = colTextDark };
+            Label lblRules = new Label { Text = "비교 규칙", Location = new Point(20, 218), AutoSize = true, Font = optFont, ForeColor = colTextMuted };
+            chkIgnoreSpace = new CheckBox { Text = "공백 무시", Checked = true, Location = new Point(88, 216), AutoSize = true, Font = optFont, ForeColor = colTextDark };
             optTip.SetToolTip(chkIgnoreSpace, "띄어쓰기·줄바꿈·특수 공백만 다른 값은 같은 값으로 봅니다. (예: 홍 길동 = 홍길동)\n키 열 값에도 적용됩니다.");
-            chkIgnoreCase = new CheckBox { Text = "대소문자 무시", Checked = false, Location = new Point(182, 176), AutoSize = true, Font = optFont, ForeColor = colTextDark };
+            chkIgnoreCase = new CheckBox { Text = "대소문자 무시", Checked = false, Location = new Point(182, 216), AutoSize = true, Font = optFont, ForeColor = colTextDark };
             optTip.SetToolTip(chkIgnoreCase, "영문 대소문자만 다른 값은 같은 값으로 봅니다. (예: abc = ABC)\n키 열 값에도 적용됩니다.");
-            chkCompareNumbers = new CheckBox { Text = "숫자 값 비교 · 허용 오차", Checked = true, Location = new Point(300, 176), AutoSize = true, Font = optFont, ForeColor = colTextDark };
+            chkCompareNumbers = new CheckBox { Text = "숫자 값 비교 · 허용 오차", Checked = true, Location = new Point(300, 216), AutoSize = true, Font = optFont, ForeColor = colTextDark };
             numTolerance = new NumericUpDown
             {
-                Location = new Point(476, 174),
+                Location = new Point(476, 214),
                 Size = new Size(76, 24),
                 Minimum = 0,
                 Maximum = 1000000,
@@ -1276,7 +1321,7 @@ namespace ExcelDiffAggregator
             // Row 5: key column + excluded columns side by side, header row on the right
             Func<int, int, SoftPanel> inputPanel = (x, width) => new SoftPanel
             {
-                Location = new Point(x, 212),
+                Location = new Point(x, 252),
                 Size = new Size(width, 34),
                 BorderRadius = 8,
                 BorderColor = colSecondaryBorder,
@@ -1293,7 +1338,7 @@ namespace ExcelDiffAggregator
                 BorderStyle = BorderStyle.None
             };
 
-            Label lblKey = new Label { Text = "키 열", Location = new Point(20, 220), AutoSize = true, Font = optFont, ForeColor = colTextMuted };
+            Label lblKey = new Label { Text = "키 열", Location = new Point(20, 260), AutoSize = true, Font = optFont, ForeColor = colTextMuted };
             SoftPanel pnlTxtKey = inputPanel(88, 200);
             txtKeyColumns = inputBox(200);
             pnlTxtKey.Controls.Add(txtKeyColumns);
@@ -1302,7 +1347,7 @@ namespace ExcelDiffAggregator
             optTip.SetToolTip(txtKeyColumns, keyTip);
             optTip.SetToolTip(lblKey, keyTip);
 
-            Label lblExclude = new Label { Text = "제외 열", Location = new Point(304, 220), AutoSize = true, Font = optFont, ForeColor = colTextMuted };
+            Label lblExclude = new Label { Text = "제외 열", Location = new Point(304, 260), AutoSize = true, Font = optFont, ForeColor = colTextMuted };
             SoftPanel pnlTxtExclude = inputPanel(360, 176);
             txtExcludeCols = inputBox(176);
             pnlTxtExclude.Controls.Add(txtExcludeCols);
@@ -1311,10 +1356,10 @@ namespace ExcelDiffAggregator
             optTip.SetToolTip(txtExcludeCols, exTip);
             optTip.SetToolTip(lblExclude, exTip);
 
-            Label lblHeaderRow = new Label { Text = "머리글 행", Location = new Point(552, 220), AutoSize = true, Font = optFont, ForeColor = colTextMuted };
+            Label lblHeaderRow = new Label { Text = "머리글 행", Location = new Point(552, 260), AutoSize = true, Font = optFont, ForeColor = colTextMuted };
             numHeaderRow = new NumericUpDown
             {
-                Location = new Point(616, 216),
+                Location = new Point(616, 256),
                 Size = new Size(60, 24),
                 Minimum = 0,
                 Maximum = 100,
@@ -1327,29 +1372,29 @@ namespace ExcelDiffAggregator
             optTip.SetToolTip(lblHeaderRow, headerTip);
 
             // Row 6: one-line explanation for the two optional columns
-            const string helpFill = "원본에 값이 있는 칸·머리글·기준열은 바꾸지 않고 빈 칸만 채움 (샘플값 행은 바꿈)   ·   키 열 비움 / 머리글 행 0 = 자동 인식";
-            const string helpOverwrite = "수정값으로 원본 값도 바꿈 · 머리글·기준열·순번·수식 칸은 보호   ·   키 열 비움 / 머리글 행 0 = 자동 인식";
+            const string helpFill = "빈 칸만 채움 (값 있는 칸·머리글·기준열 보호)   ·   키 열 비움 / 머리글 행 0 = 자동   ·   시트별 지정은 '기준파일 분석'";
+            const string helpOverwrite = "변경값도 업데이트 (머리글·기준열·순번·수식 칸 보호)   ·   키 열 비움 / 머리글 행 0 = 자동   ·   시트별 지정은 '기준파일 분석'";
             Label lblKeyHelp = new Label
             {
                 Text = helpFill,
-                Location = new Point(20, 254),
+                Location = new Point(20, 294),
                 Size = new Size(656, 18),
                 Font = new Font("맑은 고딕", 8.5F, FontStyle.Regular),
                 ForeColor = colTextMuted,
                 AutoEllipsis = true
             };
 
-            chkOverwrite.CheckedChanged += (s, e) =>
+            rdoUpdate.CheckedChanged += (s, e) =>
             {
-                lblKeyHelp.Text = chkOverwrite.Checked ? helpOverwrite : helpFill;
-                lblKeyHelp.ForeColor = chkOverwrite.Checked ? Color.FromArgb(180, 83, 9) : colTextMuted;
+                lblKeyHelp.Text = rdoUpdate.Checked ? helpOverwrite : helpFill;
+                lblKeyHelp.ForeColor = rdoUpdate.Checked ? Color.FromArgb(180, 83, 9) : colTextMuted;
             };
 
             grpOpts.Controls.AddRange(new Control[] {
                 lblGrp3Title, lblSheet, pnlTxtSheet, lblConflict, cboConflictPolicy,
                 chkHighlight, yellowChip, mintChip, blueChip, pinkChip, purpleChip,
                 chkComment, chkAutoBackup,
-                chkProtectFormulas, chkPreview, chkReport, chkOverwrite,
+                chkProtectFormulas, chkPreview, chkReport, lblFillMode, pnlFillMode,
                 lblRules, chkIgnoreSpace, chkIgnoreCase, chkCompareNumbers, numTolerance,
                 lblKey, pnlTxtKey, lblExclude, pnlTxtExclude, lblHeaderRow, numHeaderRow,
                 lblKeyHelp
@@ -1361,7 +1406,7 @@ namespace ExcelDiffAggregator
             {
                 Text = "선택한 수정본 파일(들) 순차 취합 실행",
                 ButtonImage = null,
-                Location = new Point(24, 674),
+                Location = new Point(24, 714),
                 Size = new Size(360, 44),
                 BorderRadius = 22,
                 NormalColor = colPrimary,
@@ -1377,7 +1422,7 @@ namespace ExcelDiffAggregator
             {
                 Text = "원본 메모 & 음영 일괄 제거",
                 ButtonImage = null,
-                Location = new Point(392, 674),
+                Location = new Point(392, 714),
                 Size = new Size(212, 44),
                 BorderRadius = 22,
                 NormalColor = colDangerBg,
@@ -1395,7 +1440,7 @@ namespace ExcelDiffAggregator
             {
                 Text = "전체 비우기",
                 ButtonImage = null,
-                Location = new Point(612, 674),
+                Location = new Point(612, 714),
                 Size = new Size(108, 44),
                 BorderRadius = 22,
                 NormalColor = colSecondaryBg,
@@ -1417,7 +1462,7 @@ namespace ExcelDiffAggregator
             // Progress: always visible (grey while idle) so the layout does not jump when a job starts
             progressBar = new SoftProgressBar
             {
-                Location = new Point(24, 730),
+                Location = new Point(24, 770),
                 Size = new Size(696, 28),
                 Font = new Font("맑은 고딕", 9F, FontStyle.Regular)
             };
@@ -1427,7 +1472,7 @@ namespace ExcelDiffAggregator
             // macOS Terminal Panel (#0F172A Slate-900 Dark Terminal)
             SoftTerminalPanel pnlConsole = new SoftTerminalPanel
             {
-                Location = new Point(24, 768),
+                Location = new Point(24, 808),
                 Size = new Size(696, 132),
                 BorderRadius = 14,
                 BackColor = colConsoleBg
@@ -1455,6 +1500,12 @@ namespace ExcelDiffAggregator
             worker.ProgressChanged += Worker_ProgressChanged;
             worker.RunWorkerCompleted += Worker_RunWorkerCompleted;
 
+            analyzeWorker = new BackgroundWorker();
+            analyzeWorker.WorkerReportsProgress = true;
+            analyzeWorker.DoWork += AnalyzeWorker_DoWork;
+            analyzeWorker.ProgressChanged += Worker_ProgressChanged;
+            analyzeWorker.RunWorkerCompleted += AnalyzeWorker_RunWorkerCompleted;
+
             resetWorker = new BackgroundWorker();
             resetWorker.WorkerReportsProgress = true;
             resetWorker.DoWork += ResetWorker_DoWork;
@@ -1467,7 +1518,7 @@ namespace ExcelDiffAggregator
         // Closing mid-run is what people do when they cannot tell whether the program is still working
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            bool busy = (worker != null && worker.IsBusy) || (resetWorker != null && resetWorker.IsBusy);
+            bool busy = (worker != null && worker.IsBusy) || (resetWorker != null && resetWorker.IsBusy) || (analyzeWorker != null && analyzeWorker.IsBusy);
             if (busy && e.CloseReason == CloseReason.UserClosing)
             {
                 DialogResult answer = MessageBox.Show(
@@ -1550,6 +1601,7 @@ namespace ExcelDiffAggregator
             btnReset.Enabled = false;
             btnClearBoth.Enabled = false;
             btnRestore.Enabled = false;
+            btnAnalyzeBase.Enabled = false;
             txtLog.Clear();
             progressBar.SetProgress(ProgressState.Running, 0, "취합 작업을 시작합니다…");
             AppendLog("다중 파일 취합 작업 시작 (" + checkedFiles.Count + "개 파일 선택됨)...");
@@ -1579,7 +1631,7 @@ namespace ExcelDiffAggregator
             options.AutoBackup = autoBackup;
             options.ConflictPolicy = conflictPolicy;
             options.FillEmptyOnly = true;
-            options.OverwriteValues = chkOverwrite.Checked;
+            options.OverwriteValues = rdoUpdate.Checked;
             options.AutoLayout = true;
             options.KeyColumns = txtKeyColumns.Text.Trim();
             options.HeaderRow = (int)numHeaderRow.Value;
@@ -1591,6 +1643,10 @@ namespace ExcelDiffAggregator
             options.CompareNumbers = chkCompareNumbers.Checked;
             options.NumberTolerance = (double)numTolerance.Value;
             options.ExcludeColumns = txtExcludeCols.Text.Trim();
+            if (string.Equals(basePath, sheetSettingsPath, StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (KeyValuePair<string, SheetSetting> kv in sheetSettings) options.SheetSettings[kv.Key] = kv.Value.Clone();
+            }
 
             AppendLog("⚙️ 적용 충돌 정책: " + (cboConflictPolicy.SelectedItem != null ? cboConflictPolicy.SelectedItem.ToString() : conflictPolicy.ToString()));
             DebugLog.Write("DEBUG", string.Format("실행 설정: 원본={0} | 수정본={1} | 시트='{2}' | 음영={3}(OLE {4}) | 메모={5} | 자동백업={6} | 정책={7} | 키='{8}' 머리글행={9} | 수식보호={10} | 미리보기={11} | 보고서={12}",
@@ -1599,6 +1655,129 @@ namespace ExcelDiffAggregator
 
             lastRunOptions = options;
             worker.RunWorkerAsync(options);
+        }
+
+        // ---------- base-file dashboard ----------
+
+        private class AnalyzeRequest
+        {
+            public string BasePath;
+            public MergeOptions Options;
+        }
+
+        private class AnalyzeResult
+        {
+            public string BasePath;
+            public MergeOptions Options;
+            public List<SheetProfile> Profiles;
+        }
+
+        // Options that change what the dashboard detects: typed key/header and the key comparison rules
+        private MergeOptions BuildAnalysisOptions(string basePath)
+        {
+            MergeOptions o = new MergeOptions();
+            o.BasePath = basePath;
+            o.FillEmptyOnly = true;
+            o.AutoLayout = true;
+            o.KeyColumns = txtKeyColumns.Text.Trim();
+            o.HeaderRow = (int)numHeaderRow.Value;
+            o.IgnoreWhitespace = chkIgnoreSpace.Checked;
+            o.IgnoreCase = chkIgnoreCase.Checked;
+            if (string.Equals(basePath, sheetSettingsPath, StringComparison.OrdinalIgnoreCase))
+            {
+                foreach (KeyValuePair<string, SheetSetting> kv in sheetSettings) o.SheetSettings[kv.Key] = kv.Value.Clone();
+            }
+            return o;
+        }
+
+        private void BtnAnalyzeBase_Click(object sender, EventArgs e)
+        {
+            string basePath = txtBasePath.Text;
+            if (string.IsNullOrEmpty(basePath))
+            {
+                MessageBox.Show("먼저 원본(기준) 엑셀 파일을 선택해 주세요.", "경로 오류", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (!System.IO.File.Exists(basePath))
+            {
+                MessageBox.Show("원본 파일을 찾을 수 없습니다.\n" + basePath, "경로 오류", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (worker.IsBusy || resetWorker.IsBusy || analyzeWorker.IsBusy) return;
+
+            SetBusy(true);
+            progressBar.SetProgress(ProgressState.Running, 0, "기준파일 분석 중…");
+            AppendLog("📊 기준파일 분석 시작: " + System.IO.Path.GetFileName(basePath));
+            analyzeWorker.RunWorkerAsync(new AnalyzeRequest { BasePath = basePath, Options = BuildAnalysisOptions(basePath) });
+        }
+
+        private void AnalyzeWorker_DoWork(object sender, DoWorkEventArgs e)
+        {
+            BackgroundWorker source = (BackgroundWorker)sender;
+            AnalyzeRequest req = (AnalyzeRequest)e.Argument;
+            List<SheetProfile> profiles = BaseAnalyzer.Analyze(req.BasePath, req.Options, (percent, status) => source.ReportProgress(percent, status));
+            e.Result = new AnalyzeResult { BasePath = req.BasePath, Options = req.Options, Profiles = profiles };
+        }
+
+        private void AnalyzeWorker_RunWorkerCompleted(object sender, RunWorkerCompletedEventArgs e)
+        {
+            SetBusy(false);
+            if (e.Error != null)
+            {
+                progressBar.SetProgress(ProgressState.Error, progressBar.Percent, "기준파일 분석 실패");
+                AppendLog("❌ 기준파일 분석 실패: " + e.Error.Message);
+                MessageBox.Show(e.Error.Message, "기준파일 분석 실패", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            AnalyzeResult r = (AnalyzeResult)e.Result;
+            progressBar.SetProgress(ProgressState.Done, 100, "기준파일 분석 완료");
+            int review = 0;
+            foreach (SheetProfile p in r.Profiles) if (p.NeedsKeyReview) review++;
+            AppendLog(string.Format("📊 시트 {0}개 분석 완료{1}", r.Profiles.Count, review > 0 ? " · 기준열 확인이 필요한 시트 " + review + "개" : ""));
+
+            using (BaseDashboardDialog dlg = new BaseDashboardDialog(r.BasePath, r.Profiles, r.Options, rdoUpdate.Checked))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                if (!string.Equals(txtBasePath.Text, r.BasePath, StringComparison.OrdinalIgnoreCase)) return;
+                sheetSettings = new Dictionary<string, SheetSetting>(dlg.Settings, StringComparer.Ordinal);
+                sheetSettingsPath = r.BasePath;
+                if (dlg.OverwriteValues) rdoUpdate.Checked = true;
+                else rdoFillEmpty.Checked = true;
+                UpdateBaseSettingsLabel();
+                string desc = ExcelDiffEngine.DescribeSheetSettings(new MergeOptions { SheetSettings = sheetSettings });
+                AppendLog("✅ 대시보드 설정 적용: 반영 방식 = " + (dlg.OverwriteValues ? "변경값도 업데이트" : "빈 칸만 채우기")
+                    + (desc.Length > 0 ? " · 시트별 기준 " + desc : " · 모든 시트 자동 인식"));
+            }
+        }
+
+        private void ClearSheetSettings()
+        {
+            if (sheetSettings.Count == 0 && sheetSettingsPath.Length == 0) return;
+            sheetSettings = new Dictionary<string, SheetSetting>(StringComparer.Ordinal);
+            sheetSettingsPath = "";
+            UpdateBaseSettingsLabel();
+        }
+
+        private void UpdateBaseSettingsLabel()
+        {
+            if (lblBaseSettings == null) return;
+            if (sheetSettings.Count == 0)
+            {
+                lblBaseSettings.Text = "";
+                return;
+            }
+            string desc = ExcelDiffEngine.DescribeSheetSettings(new MergeOptions { SheetSettings = sheetSettings });
+            lblBaseSettings.Text = "🔑 시트별 기준 지정: " + desc;
+            new ToolTip { AutoPopDelay = 15000 }.SetToolTip(lblBaseSettings, "기준파일 대시보드에서 지정한 시트별 기준열·머리글 행\n" + desc.Replace(", ", "\n"));
+        }
+
+        private void SetBusy(bool busy)
+        {
+            btnRun.Enabled = !busy;
+            btnReset.Enabled = !busy;
+            btnClearBoth.Enabled = !busy;
+            btnRestore.Enabled = !busy;
+            btnAnalyzeBase.Enabled = !busy;
         }
 
         private void SelectColorChip(ColorChipButton targetChip)
@@ -1673,6 +1852,7 @@ namespace ExcelDiffAggregator
             btnReset.Enabled = true;
             btnClearBoth.Enabled = true;
             btnRestore.Enabled = true;
+            btnAnalyzeBase.Enabled = true;
             if (e.Error != null)
             {
                 progressBar.SetProgress(ProgressState.Error, progressBar.Percent, "오류로 중단되었습니다 — 아래 로그를 확인해 주세요");
@@ -1737,6 +1917,7 @@ namespace ExcelDiffAggregator
             btnReset.Enabled = false;
             btnClearBoth.Enabled = false;
             btnRestore.Enabled = false;
+            btnAnalyzeBase.Enabled = false;
             txtLog.Clear();
             progressBar.SetProgress(ProgressState.Running, 0, "메모 & 음영 제거를 시작합니다…");
             AppendLog("원본 파일의 메모 및 음영 제거 작업 시작...");
@@ -1766,6 +1947,7 @@ namespace ExcelDiffAggregator
             btnReset.Enabled = true;
             btnClearBoth.Enabled = true;
             btnRestore.Enabled = true;
+            btnAnalyzeBase.Enabled = true;
             if (e.Error != null)
             {
                 progressBar.SetProgress(ProgressState.Error, progressBar.Percent, "오류로 중단되었습니다 — 아래 로그를 확인해 주세요");
