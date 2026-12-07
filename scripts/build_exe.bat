@@ -9,7 +9,7 @@ if not exist "%CSC%" (
     exit /b 1
 )
 
-"%CSC%" /target:winexe /win32icon:app_icon.ico /out:MergeBooster.exe /r:System.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:Microsoft.CSharp.dll /r:System.Core.dll src\cs\*.cs
+"%CSC%" /target:winexe /win32icon:app_icon.ico /resource:rocket_hd.png,MergeBooster.rocket_hd.png /out:MergeBooster.exe /r:System.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:Microsoft.CSharp.dll /r:System.Core.dll src\cs\*.cs
 
 if %ERRORLEVEL% equ 0 (
     echo Build successful! Created MergeBooster.exe

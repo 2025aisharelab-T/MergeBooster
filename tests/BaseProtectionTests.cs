@@ -514,7 +514,7 @@ namespace ExcelDiffAggregator.Tests
 
             Console.WriteLine("\n===== 실제 양식 (Excel 없이): 연령별인구현황 원본 + A/B/C =====");
             string dir = FindSampleDir();
-            if (dir == null) { Check(false, "data\\연령별인구현황_원본.xlsx 를 찾지 못함"); return; }
+            if (dir == null) { Skip("샘플 파일 없음: data\\연령별인구현황_원본.xlsx"); return; }
             bool[,] mask, dummy;
             string sheet;
             object[,] pop = XlsxReader.ReadFirstSheet(Path.Combine(dir, Path.Combine("data", "연령별인구현황_원본.xlsx")), out mask, out sheet);
@@ -568,7 +568,7 @@ namespace ExcelDiffAggregator.Tests
             string sampleDir = FindSampleDir();
             if (sampleDir == null)
             {
-                Check(false, "data\\연령별인구현황_원본.xlsx 를 찾지 못함");
+                Skip("샘플 파일 없음: data\\연령별인구현황_원본.xlsx");
                 return;
             }
             string src = Path.Combine(sampleDir, Path.Combine("data", "연령별인구현황_원본.xlsx"));
@@ -708,7 +708,7 @@ namespace ExcelDiffAggregator.Tests
         {
             Console.WriteLine("\n===== 결과 대시보드 숫자 =====");
             string dir = FindSampleDir();
-            if (dir == null) { Check(false, "data\\연령별인구현황_원본.xlsx 를 찾지 못함"); return; }
+            if (dir == null) { Skip("샘플 파일 없음: data\\연령별인구현황_원본.xlsx"); return; }
             bool[,] mask, dummy;
             string sheet, layout;
             object[,] pop = XlsxReader.ReadFirstSheet(Path.Combine(dir, Path.Combine("data", "연령별인구현황_원본.xlsx")), out mask, out sheet);

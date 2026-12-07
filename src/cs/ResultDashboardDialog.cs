@@ -102,7 +102,7 @@ namespace ExcelDiffAggregator
                 KpiCard(20 + (cardW + gap) * 2, cardY, cardW, "충돌", s.ConflictKept + s.Superseded, ColorTranslator.FromHtml("#D97706"),
                     string.Format("기존 유지 {0} · 대체 {1}", s.ConflictKept, s.Superseded)),
                 KpiCard(20 + (cardW + gap) * 3, cardY, cardW, "원본에 없는 행", s.NotInBase, ColorTranslator.FromHtml("#DB2777"), "추가하지 않음"),
-                KpiCard(20 + (cardW + gap) * 4, cardY, cardW, "기준 불일치 행", s.Misaligned, ColorTranslator.FromHtml("#DB2777"), "행이 밀려 채우지 않음")
+                KpiCard(20 + (cardW + gap) * 4, cardY, cardW, "기준 불일치 행", s.Misaligned, ColorTranslator.FromHtml("#DB2777"), "행 밀림으로 건너뜀")
             };
 
             // ---- per-file bars ----

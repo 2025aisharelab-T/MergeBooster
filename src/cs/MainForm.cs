@@ -748,13 +748,28 @@ namespace ExcelDiffAggregator
             this.BackColor = Color.Transparent;
             this.DoubleBuffered = true;
 
-            // Resolve next to the exe, not the working directory (shortcuts may start elsewhere)
-            string appDir = AppDomain.CurrentDomain.BaseDirectory;
-            string p = System.IO.Path.Combine(appDir, "rocket_hd.png");
-            if (!System.IO.File.Exists(p)) p = System.IO.Path.Combine(appDir, "rocket.png");
-            if (System.IO.File.Exists(p))
+            // Load embedded rocket PNG first so a standalone MergeBooster.exe displays the icon anywhere
+            try
             {
-                try { rocketImg = Image.FromFile(p); } catch {}
+                using (System.IO.Stream rs = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("MergeBooster.rocket_hd.png"))
+                {
+                    if (rs != null)
+                    {
+                        using (Image tmp = Image.FromStream(rs)) rocketImg = new Bitmap(tmp);
+                    }
+                }
+            }
+            catch { }
+
+            if (rocketImg == null)
+            {
+                string appDir = AppDomain.CurrentDomain.BaseDirectory;
+                string p = System.IO.Path.Combine(appDir, "rocket_hd.png");
+                if (!System.IO.File.Exists(p)) p = System.IO.Path.Combine(appDir, "rocket.png");
+                if (System.IO.File.Exists(p))
+                {
+                    try { rocketImg = Image.FromFile(p); } catch { }
+                }
             }
         }
 
@@ -928,14 +943,29 @@ namespace ExcelDiffAggregator
             this.Font = new Font("맑은 고딕", 9F, FontStyle.Regular);
             this.BackColor = colBg;
 
-            // Load HD Rocket Icon for Window Header & Windows Taskbar
-            string iconPath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app_icon.ico");
-            if (System.IO.File.Exists(iconPath))
+            // Load window icon: use embedded executable icon first, then optional adjacent app_icon.ico
+            try
             {
-                try {
-                    this.Icon = new Icon(iconPath);
+                Icon exeIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                if (exeIcon != null)
+                {
+                    this.Icon = exeIcon;
                     this.ShowIcon = true;
-                } catch {}
+                }
+            }
+            catch { }
+            if (this.Icon == null)
+            {
+                string iconPath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "app_icon.ico");
+                if (System.IO.File.Exists(iconPath))
+                {
+                    try
+                    {
+                        this.Icon = new Icon(iconPath);
+                        this.ShowIcon = true;
+                    }
+                    catch { }
+                }
             }
 
             Func<int, int, SoftPanel> createCard = (top, height) => new SoftPanel
@@ -1107,6 +1137,10 @@ namespace ExcelDiffAggregator
             };
 
             grpBase.Controls.AddRange(new Control[] { lblGrp1Title, lblBaseSettings, pnlTxtBase, btnSelectBase, btnAnalyzeBase, btnOpenBase, btnRestore });
+            Action<string[]> dropBase = files => { if (files.Length > 0) txtBasePath.Text = files[0]; };
+            BindExcelDrop(grpBase, dropBase);
+            BindExcelDrop(pnlTxtBase, dropBase);
+            BindExcelDrop(txtBasePath, dropBase);
             this.Controls.Add(grpBase);
 
             // Group 2: Target Modified Files Card
@@ -1115,12 +1149,13 @@ namespace ExcelDiffAggregator
 
             Label lblGrp2Warning = new Label
             {
-                Text = "원본 기준 셀 데이터 변경 시 취합오류 발생",
+                Text = "수정본에서 머리글·기준열을 변경하면 행 매칭이 어긋날 수 있습니다",
                 Font = new Font("맑은 고딕", 8.5F, FontStyle.Regular),
                 ForeColor = ColorTranslator.FromHtml("#B45309"),
-                Location = new Point(376, 15),
-                Size = new Size(300, 18),
-                TextAlign = ContentAlignment.MiddleRight
+                Location = new Point(268, 15),
+                Size = new Size(408, 18),
+                TextAlign = ContentAlignment.MiddleRight,
+                AutoEllipsis = true
             };
 
             SoftPanel pnlLstMod = new SoftPanel
@@ -1154,7 +1189,7 @@ namespace ExcelDiffAggregator
 
             lblModEmpty = new Label
             {
-                Text = "[파일 추가]를 눌러 수정본 엑셀 파일을 추가하세요",
+                Text = "[파일 추가]를 누르거나 수정본 엑셀 파일을 끌어다 놓으세요",
                 Location = new Point(8, 8),
                 Size = new Size(494, 108),
                 Font = new Font("맑은 고딕", 9F),
@@ -1165,7 +1200,7 @@ namespace ExcelDiffAggregator
             pnlLstMod.Controls.Add(lblModEmpty);
             lblModEmpty.BringToFront();
 
-            SoftButton btnAddMod = createSecondaryButton("파일 추가", new Point(542, 42), new Size(134, 36));
+            SoftButton btnAddMod = createSecondaryButton("파일 추가", new Point(542, 42), new Size(134, 27));
             btnAddMod.Click += (s, e) => {
                 OpenFileDialog dlg = new OpenFileDialog
                 {
@@ -1175,14 +1210,11 @@ namespace ExcelDiffAggregator
                 };
                 if (dlg.ShowDialog() == DialogResult.OK)
                 {
-                    foreach (string file in dlg.FileNames)
-                    {
-                        AddModFile(file);
-                    }
+                    AddModFilesWithNotice(dlg.FileNames);
                 }
             };
 
-            SoftButton btnOpenMod = createSecondaryButton("엑셀 열기", new Point(542, 86), new Size(134, 36));
+            SoftButton btnOpenMod = createSecondaryButton("엑셀 열기", new Point(542, 74), new Size(134, 27));
             btnOpenMod.Click += (s, e) => {
                 if (lstModFiles.SelectedItems.Count == 0)
                 {
@@ -1195,11 +1227,22 @@ namespace ExcelDiffAggregator
                 }
             };
 
+            SoftButton btnMoveUp = createSecondaryButton("▲ 위로", new Point(542, 106), new Size(64, 27));
+            btnMoveUp.Font = new Font("맑은 고딕", 8.5F, FontStyle.Bold);
+            btnMoveUp.Click += (s, e) => MoveSelectedModFile(-1);
+
+            SoftButton btnMoveDown = createSecondaryButton("▼ 아래로", new Point(612, 106), new Size(64, 27));
+            btnMoveDown.Font = new Font("맑은 고딕", 8.5F, FontStyle.Bold);
+            btnMoveDown.Click += (s, e) => MoveSelectedModFile(1);
+            ToolTip moveTip = new ToolTip();
+            moveTip.SetToolTip(btnMoveUp, "선택한 수정본의 취합 순서를 위로 올립니다.");
+            moveTip.SetToolTip(btnMoveDown, "선택한 수정본의 취합 순서를 아래로 내립니다.");
+
             SoftButton btnRemoveMod = new SoftButton
             {
                 Text = "선택 삭제",
-                Location = new Point(542, 130),
-                Size = new Size(134, 36),
+                Location = new Point(542, 138),
+                Size = new Size(134, 28),
                 BorderRadius = 10,
                 NormalColor = colDangerBg,
                 HoverColor = colDangerHover,
@@ -1221,7 +1264,12 @@ namespace ExcelDiffAggregator
                 UpdateModEmptyState();
             };
 
-            grpMod.Controls.AddRange(new Control[] { lblGrp2Title, lblGrp2Warning, pnlLstMod, btnAddMod, btnOpenMod, btnRemoveMod });
+            grpMod.Controls.AddRange(new Control[] { lblGrp2Title, lblGrp2Warning, pnlLstMod, btnAddMod, btnOpenMod, btnMoveUp, btnMoveDown, btnRemoveMod });
+            Action<string[]> dropMods = files => AddModFilesWithNotice(files);
+            BindExcelDrop(grpMod, dropMods);
+            BindExcelDrop(pnlLstMod, dropMods);
+            BindExcelDrop(lstModFiles, dropMods);
+            BindExcelDrop(lblModEmpty, dropMods);
             this.Controls.Add(grpMod);
 
             // Group 3: Options Card (collapsible, collapsed by default for a clean main view)
@@ -1716,14 +1764,97 @@ namespace ExcelDiffAggregator
             base.OnFormClosing(e);
         }
 
-        private void AddModFile(string path)
+        private static bool IsExcelFile(string path)
         {
+            if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path)) return false;
+            string ext = System.IO.Path.GetExtension(path);
+            return string.Equals(ext, ".xlsx", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(ext, ".xlsm", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(ext, ".xls", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool PathsEqual(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+            try
+            {
+                return string.Equals(System.IO.Path.GetFullPath(a), System.IO.Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        private static void BindExcelDrop(Control target, Action<string[]> onDrop)
+        {
+            target.AllowDrop = true;
+            target.DragEnter += (s, e) =>
+            {
+                if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                {
+                    string[] dropped = e.Data.GetData(DataFormats.FileDrop) as string[];
+                    if (dropped != null)
+                    {
+                        foreach (string f in dropped)
+                        {
+                            if (IsExcelFile(f)) { e.Effect = DragDropEffects.Copy; return; }
+                        }
+                    }
+                }
+                e.Effect = DragDropEffects.None;
+            };
+            target.DragDrop += (s, e) =>
+            {
+                string[] dropped = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (dropped == null) return;
+                List<string> valid = new List<string>();
+                foreach (string f in dropped) if (IsExcelFile(f)) valid.Add(f);
+                if (valid.Count > 0) onDrop(valid.ToArray());
+            };
+        }
+
+        private void AddModFilesWithNotice(string[] files)
+        {
+            bool skippedBase = false;
+            foreach (string file in files)
+            {
+                if (!AddModFile(file)) skippedBase = true;
+            }
+            if (skippedBase)
+            {
+                MessageBox.Show(this, "원본(기준) 파일과 동일한 파일은 수정본 목록에서 자동으로 제외되었습니다.", "중복 제외", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+        }
+
+        private bool AddModFile(string path)
+        {
+            if (PathsEqual(txtBasePath.Text, path))
+            {
+                AppendLog("⚠️ 원본과 동일한 파일은 수정본 목록에 추가할 수 없습니다: " + System.IO.Path.GetFileName(path));
+                return false;
+            }
             foreach (ModFileEntry existing in lstModFiles.Items)
             {
-                if (string.Equals(existing.FullPath, path, StringComparison.OrdinalIgnoreCase)) return;
+                if (PathsEqual(existing.FullPath, path)) return true;
             }
             lstModFiles.Items.Add(new ModFileEntry(path), true);
             UpdateModEmptyState();
+            return true;
+        }
+
+        private void MoveSelectedModFile(int delta)
+        {
+            int idx = lstModFiles.SelectedIndex;
+            if (idx < 0) return;
+            int next = idx + delta;
+            if (next < 0 || next >= lstModFiles.Items.Count) return;
+            object item = lstModFiles.Items[idx];
+            bool isChecked = lstModFiles.GetItemChecked(idx);
+            lstModFiles.Items.RemoveAt(idx);
+            lstModFiles.Items.Insert(next, item);
+            lstModFiles.SetItemChecked(next, isChecked);
+            lstModFiles.SelectedIndex = next;
         }
 
         private void UpdateModEmptyState()
@@ -1771,6 +1902,23 @@ namespace ExcelDiffAggregator
             {
                 MessageBox.Show("취합할 수정본 파일을 최소 1개 이상 목록에 추가해 주세요.", "선택 오류", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
+            }
+
+            List<string> filteredFiles = new List<string>();
+            foreach (string f in checkedFiles)
+            {
+                if (PathsEqual(txtBasePath.Text, f)) continue;
+                filteredFiles.Add(f);
+            }
+            if (filteredFiles.Count < checkedFiles.Count)
+            {
+                checkedFiles = filteredFiles;
+                if (checkedFiles.Count == 0)
+                {
+                    MessageBox.Show(this, "원본 파일과 동일한 파일만 선택되어 있어 취합을 진행할 수 없습니다.\n수정본 엑셀 파일을 추가해 주세요.", "선택 오류", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                AppendLog("⚠️ 원본과 동일한 파일이 수정본 목록에 포함되어 자동으로 제외했습니다.");
             }
 
             btnRun.Enabled = false;
@@ -1902,7 +2050,8 @@ namespace ExcelDiffAggregator
             {
                 progressBar.SetProgress(ProgressState.Error, progressBar.Percent, "기준파일 분석 실패");
                 AppendLog("❌ 기준파일 분석 실패: " + e.Error.Message);
-                MessageBox.Show(e.Error.Message, "기준파일 분석 실패", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!logExpanded) SetExpanded(optsExpanded, true);
+                MessageBox.Show(this, e.Error.Message, "기준파일 분석 실패", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
             AnalyzeResult r = (AnalyzeResult)e.Result;
@@ -1973,12 +2122,16 @@ namespace ExcelDiffAggregator
             e.Result = ExcelDiffEngine.ProcessMerge(options, AppendLog, (percent, status) => source.ReportProgress(percent, status));
         }
 
-        // Runs on the merge's STA thread (the UI thread is free); returns false when the user cancels
+        // Runs on the UI thread with MainForm as owner so the preview dialog always stays in front
         private bool ShowPreview(List<ChangeItem> plannedItems)
         {
+            if (this.InvokeRequired)
+            {
+                return (bool)this.Invoke(new Func<List<ChangeItem>, bool>(ShowPreview), plannedItems);
+            }
             using (PreviewDialog dlg = new PreviewDialog(plannedItems))
             {
-                return dlg.ShowDialog() == DialogResult.OK;
+                return dlg.ShowDialog(this) == DialogResult.OK;
             }
         }
 
@@ -2034,7 +2187,8 @@ namespace ExcelDiffAggregator
                 progressBar.SetProgress(ProgressState.Error, progressBar.Percent, "오류로 중단되었습니다 — 아래 로그를 확인해 주세요");
                 AppendLog("❌ 오류 발생: " + e.Error.Message);
                 DebugLog.Error("취합 작업 실패", e.Error);
-                MessageBox.Show("취합 중 오류가 발생했습니다:\n" + e.Error.Message, "오류", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!logExpanded) SetExpanded(optsExpanded, true);
+                MessageBox.Show(this, "취합 중 오류가 발생했습니다:\n" + e.Error.Message, "오류", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             else
             {
@@ -2129,7 +2283,8 @@ namespace ExcelDiffAggregator
                 progressBar.SetProgress(ProgressState.Error, progressBar.Percent, "오류로 중단되었습니다 — 아래 로그를 확인해 주세요");
                 AppendLog("❌ 초기화 중 오류 발생: " + e.Error.Message);
                 DebugLog.Error("초기화 작업 실패", e.Error);
-                MessageBox.Show("초기화 중 오류가 발생했습니다:\n" + e.Error.Message, "오류", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!logExpanded) SetExpanded(optsExpanded, true);
+                MessageBox.Show(this, "초기화 중 오류가 발생했습니다:\n" + e.Error.Message, "오류", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             else
             {
