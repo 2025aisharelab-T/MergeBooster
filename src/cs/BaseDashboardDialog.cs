@@ -356,7 +356,7 @@ namespace ExcelDiffAggregator
         {
             SheetProfile p = Current;
             if (p == null) return;
-            profiles[currentIndex] = BaseAnalyzer.Profile(p.Name, p.Values, p.Formula, p.Rows, p.Cols, setting, opt);
+            profiles[currentIndex] = BaseAnalyzer.Profile(p.Name, p.Values, p.Formula, p.Rows, p.Cols, setting, opt, p.Merges);
             loading = true;
             try
             {
@@ -418,7 +418,7 @@ namespace ExcelDiffAggregator
             {
                 SheetProfile p = profiles[i];
                 if (p.Setting.IsDefault && p.Setting.KeyMode == SheetKeyMode.Auto) continue;
-                profiles[i] = BaseAnalyzer.Profile(p.Name, p.Values, p.Formula, p.Rows, p.Cols, null, opt);
+                profiles[i] = BaseAnalyzer.Profile(p.Name, p.Values, p.Formula, p.Rows, p.Cols, null, opt, p.Merges);
             }
             int keep = Math.Max(0, currentIndex);
             RefreshSheetList();
@@ -565,7 +565,10 @@ namespace ExcelDiffAggregator
                 ? (p.DetectedFromTyped ? "키 열 입력값 " : "자동 ") + "(" + KeyLetters(p.DetectedKeyCols) + ")"
                 : "자동 (못 찾음)";
             numHeader.Value = Math.Max(numHeader.Minimum, Math.Min(numHeader.Maximum, p.Setting.HeaderRow));
-            lblHeaderAuto.Text = p.Setting.HeaderRow > 0 ? "직접 지정" : (p.HeaderRow > 0 ? "0 = 자동(" + p.HeaderRow + "행)" : "0 = 자동");
+            string autoHead = p.HeaderTop > 0 && p.HeaderTop < p.HeaderRow
+                ? string.Format("{0}~{1}행", p.HeaderTop, p.HeaderRow)
+                : p.HeaderRow + "행";
+            lblHeaderAuto.Text = p.Setting.HeaderRow > 0 ? "직접 지정" : (p.HeaderRow > 0 ? "0 = 자동(" + autoHead + ")" : "0 = 자동");
 
             ShowKeyStatus(p);
             FillColumnGrid(p);

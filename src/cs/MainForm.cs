@@ -976,11 +976,28 @@ namespace ExcelDiffAggregator
                 Text = "v3.5 Merge Engine",
                 Font = new Font("맑은 고딕", 8.5F, FontStyle.Regular),
                 ForeColor = colTextMuted,
-                Location = new Point(496, 8),
-                Size = new Size(200, 20),
+                Location = new Point(426, 8),
+                Size = new Size(156, 20),
                 TextAlign = ContentAlignment.MiddleRight
             };
             pnlHeader.Controls.Add(lblVersion);
+
+            SoftButton btnManual = new SoftButton
+            {
+                Text = "사용방법",
+                Location = new Point(592, 3),
+                Size = new Size(104, 30),
+                BorderRadius = 15,
+                NormalColor = ColorTranslator.FromHtml("#EEF2FF"),
+                HoverColor = ColorTranslator.FromHtml("#E0E7FF"),
+                BorderColor = ColorTranslator.FromHtml("#A5B4FC"),
+                BorderThickness = 1,
+                ForeColor = colPrimaryHover,
+                Font = new Font("맑은 고딕", 9F, FontStyle.Bold)
+            };
+            btnManual.Click += (s, e) => OpenManual();
+            new ToolTip().SetToolTip(btnManual, "머지부스터 사용방법(매뉴얼)을 엽니다. (F1)");
+            pnlHeader.Controls.Add(btnManual);
 
             Label lblSubTitle = new Label
             {
@@ -1512,7 +1529,18 @@ namespace ExcelDiffAggregator
             resetWorker.ProgressChanged += Worker_ProgressChanged;
             resetWorker.RunWorkerCompleted += ResetWorker_RunWorkerCompleted;
 
+            this.KeyPreview = true;
+            this.KeyDown += (s, e) => { if (e.KeyCode == Keys.F1) { e.Handled = true; OpenManual(); } };
+
             this.ResumeLayout(false);
+        }
+
+        private void OpenManual()
+        {
+            using (ManualDialog dlg = new ManualDialog())
+            {
+                dlg.ShowDialog(this);
+            }
         }
 
         // Closing mid-run is what people do when they cannot tell whether the program is still working

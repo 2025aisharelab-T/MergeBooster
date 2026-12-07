@@ -126,6 +126,7 @@ namespace ExcelDiffAggregator
         public object[,] Values;    // 원본 값 (Excel 범위 배열, 1부터)
         public int Rows;
         public int Cols;
+        public int HeaderTop;       // 머리글 블록 첫 행 (0 = HeaderRow와 같음)
         public int HeaderRow;       // 머리글 행 (0 = 없음)
 
         public string OriginalText(int r, int c)
@@ -272,6 +273,7 @@ namespace ExcelDiffAggregator
         public object[,] BaseArr;
         public int BaseRows;
         public int BaseCols;
+        public HeaderMergeMap BaseMerges;           // 상단 병합 영역 (null 가능)
         public bool[,] Formula;                     // null 이면 수식 보호 안 함
         public int FormulaCount;
         public int NextNewRow;

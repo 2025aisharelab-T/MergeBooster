@@ -3,6 +3,96 @@ using System.Collections.Generic;
 
 namespace ExcelDiffAggregator
 {
+    // Merged cell bounds inside the top rows of a sheet (1-based; 0 = not merged)
+    public class HeaderMergeMap
+    {
+        public int Rows { get; private set; }
+        public int Cols { get; private set; }
+        private readonly int[,] topRow;
+        private readonly int[,] bottomRow;
+        private readonly int[,] leftCol;
+        private readonly int[,] rightCol;
+
+        public HeaderMergeMap(int rows, int cols)
+        {
+            Rows = Math.Max(0, rows);
+            Cols = Math.Max(0, cols);
+            topRow = new int[Rows + 1, Cols + 1];
+            bottomRow = new int[Rows + 1, Cols + 1];
+            leftCol = new int[Rows + 1, Cols + 1];
+            rightCol = new int[Rows + 1, Cols + 1];
+        }
+
+        public void AddMerge(int top, int left, int bottom, int right)
+        {
+            if (bottom < top || right < left) return;
+            int rMax = Math.Min(bottom, Rows);
+            int cMax = Math.Min(right, Cols);
+            for (int r = Math.Max(1, top); r <= rMax; r++)
+            {
+                for (int c = Math.Max(1, left); c <= cMax; c++)
+                {
+                    topRow[r, c] = top;
+                    bottomRow[r, c] = bottom;
+                    leftCol[r, c] = left;
+                    rightCol[r, c] = right;
+                }
+            }
+        }
+
+        public bool Contains(int r, int c)
+        {
+            return r >= 1 && r <= Rows && c >= 1 && c <= Cols;
+        }
+
+        public int TopRow(int r, int c) { return Contains(r, c) ? topRow[r, c] : 0; }
+        public int BottomRow(int r, int c) { return Contains(r, c) ? bottomRow[r, c] : 0; }
+        public int LeftCol(int r, int c) { return Contains(r, c) ? leftCol[r, c] : 0; }
+        public int RightCol(int r, int c) { return Contains(r, c) ? rightCol[r, c] : 0; }
+
+        public bool ExtendsPastRow(int top, int bottom, int cols)
+        {
+            int cLim = Math.Min(cols, Cols);
+            int rLim = Math.Min(bottom, Rows);
+            for (int r = Math.Max(1, top); r <= rLim; r++)
+            {
+                for (int c = 1; c <= cLim; c++)
+                {
+                    if (bottomRow[r, c] > bottom) return true;
+                }
+            }
+            return false;
+        }
+
+        public int MaxBottomRow(int top, int bottom, int cols)
+        {
+            int best = bottom;
+            int cLim = Math.Min(cols, Cols);
+            int rLim = Math.Min(bottom, Rows);
+            for (int r = Math.Max(1, top); r <= rLim; r++)
+            {
+                for (int c = 1; c <= cLim; c++)
+                {
+                    if (bottomRow[r, c] > best) best = bottomRow[r, c];
+                }
+            }
+            return best;
+        }
+
+        public int MinTopRow(int row, int cols)
+        {
+            int best = row;
+            int cLim = Math.Min(cols, Cols);
+            if (row < 1 || row > Rows) return row;
+            for (int c = 1; c <= cLim; c++)
+            {
+                int t = topRow[row, c];
+                if (t > 0 && t < best) best = t;
+            }
+            return best;
+        }
+    }
+
     // What the detector decided for one base sheet
     internal class SheetLayout
     {
@@ -36,8 +126,14 @@ namespace ExcelDiffAggregator
         // ---------- header ----------
 
         // Header row = the first row (top 30) that holds many distinct text labels; a lone title row is skipped.
-        // Rows right below that fill the gaps of a merged upper row with text are taken as extra header levels.
+        // Rows right below that fill the gaps of a merged upper row with text — or stay inside a vertically
+        // merged header cell — are taken as extra header levels.
         public static int DetectHeaderRow(object[,] a, int rows, int cols, out int top)
+        {
+            return DetectHeaderRow(a, rows, cols, out top, null);
+        }
+
+        public static int DetectHeaderRow(object[,] a, int rows, int cols, out int top, HeaderMergeMap merges)
         {
             top = 0;
             int limit = Math.Min(rows, ScanRows);
@@ -74,14 +170,55 @@ namespace ExcelDiffAggregator
             if (first == 0) return 0;
 
             int h = first;
-            while (h - first + 1 < MaxHeaderLevels && h + 1 <= rows && ContinuesHeader(a, h, h + 1, cols)) h++;
+            while (h + 1 <= rows)
+            {
+                bool multiLevel = h - first + 1 < MaxHeaderLevels && ContinuesHeader(a, h, h + 1, cols, merges);
+                bool mergedDown = merges != null && h - first < 8 && HeaderMergeExtendsPast(a, first, h, cols, merges);
+                if (!multiLevel && !mergedDown) break;
+                h++;
+            }
             top = first;
             return h;
         }
 
-        // A lower header level: only text, at least as many cells as the upper row, and it fills
-        // at least one gap that a merged upper label leaves (e.g. "2026년01월" over "계 | 남 | 여")
-        private static bool ContinuesHeader(object[,] a, int upper, int lower, int cols)
+        // Resolves the full merged top..bottom span when the user specifies one row of a vertically merged header
+        public static void ResolveManualHeaderSpan(object[,] a, int row, int rows, int cols, HeaderMergeMap merges, out int top, out int bottom)
+        {
+            top = row;
+            bottom = row;
+            if (row < 1 || merges == null) return;
+            for (int c = 1; c <= cols; c++)
+            {
+                int mTop = merges.TopRow(row, c);
+                int mBot = merges.BottomRow(row, c);
+                int mLeft = merges.LeftCol(row, c);
+                if (mTop <= 0 || mBot <= mTop) continue;
+                if (T(a, mTop, mLeft).Length == 0) continue;
+                if (mTop < top && row - mTop < 8) top = mTop;
+                if (mBot > bottom && mBot - top < 8) bottom = Math.Min(rows, mBot);
+            }
+        }
+
+        private static bool HeaderMergeExtendsPast(object[,] a, int top, int bottom, int cols, HeaderMergeMap merges)
+        {
+            if (merges == null) return false;
+            for (int r = top; r <= bottom; r++)
+            {
+                for (int c = 1; c <= cols; c++)
+                {
+                    int mBot = merges.BottomRow(r, c);
+                    if (mBot <= bottom) continue;
+                    int mTop = merges.TopRow(r, c);
+                    int mLeft = merges.LeftCol(r, c);
+                    if (mTop >= top && T(a, mTop, mLeft).Length > 0) return true;
+                }
+            }
+            return false;
+        }
+
+        // A lower header level: only text, fills at least one gap that a merged upper label leaves
+        // (e.g. "2026년01월" over "계 | 남 | 여"), and covers the upper columns either directly or via vertical merge.
+        private static bool ContinuesHeader(object[,] a, int upper, int lower, int cols, HeaderMergeMap merges)
         {
             int upperFirst = 0, upperCount = 0;
             for (int c = 1; c <= cols; c++)
@@ -94,6 +231,7 @@ namespace ExcelDiffAggregator
 
             int lowerCount = 0;
             bool fillsGap = false;
+            bool splitsMerged = false;
             for (int c = 1; c <= cols; c++)
             {
                 string s = T(a, lower, c);
@@ -101,13 +239,31 @@ namespace ExcelDiffAggregator
                 if (IsNumber(s)) return false;
                 lowerCount++;
                 if (c > upperFirst && T(a, upper, c).Length == 0) fillsGap = true;
+                if (c > 1 && T(a, upper, c).Length == 0 && T(a, upper, c - 1).Length > 0 && T(a, lower, c - 1).Length > 0)
+                    splitsMerged = true;
             }
-            return fillsGap && lowerCount >= 2 && lowerCount >= upperCount;
+            if (!fillsGap || lowerCount < 2) return false;
+            if (lowerCount >= upperCount) return true;
+            if (merges != null)
+            {
+                for (int c = 1; c <= cols; c++)
+                {
+                    if (T(a, upper, c).Length > 0 && T(a, lower, c).Length == 0 && merges.BottomRow(upper, c) < lower)
+                        return false;
+                }
+                return true;
+            }
+            return splitsMerged;
         }
 
         // Column labels from the header block. Upper levels carry merged labels to the right;
         // levels are joined with " > ". A repeated label gets "#2", "#3" so every column stays distinct.
         public static string[] BuildLabels(object[,] a, int top, int headerRow, int cols)
+        {
+            return BuildLabels(a, top, headerRow, cols, null);
+        }
+
+        public static string[] BuildLabels(object[,] a, int top, int headerRow, int cols, HeaderMergeMap merges)
         {
             string[] labels = new string[cols + 1];
             for (int c = 0; c <= cols; c++) labels[c] = "";
@@ -122,7 +278,17 @@ namespace ExcelDiffAggregator
                 for (int r = top; r <= headerRow; r++)
                 {
                     string s = T(a, r, c);
-                    if (r < headerRow)
+                    if (merges != null)
+                    {
+                        if (s.Length == 0)
+                        {
+                            int mTop = merges.TopRow(r, c);
+                            int mLeft = merges.LeftCol(r, c);
+                            if (mTop >= top && (mTop < r || (r < headerRow && mLeft < c)))
+                                s = T(a, mTop, mLeft);
+                        }
+                    }
+                    else if (r < headerRow)
                     {
                         if (s.Length > 0) carry[r - top] = s;
                         else s = carry[r - top];
@@ -381,30 +547,83 @@ namespace ExcelDiffAggregator
         // ---------- aligning a modified file ----------
 
         // Finds the modified file's header row: the row (with the same number of header levels) whose labels
-        // match the most base labels. Handles title rows inserted or removed above the table.
+        // match the most base labels. Handles title rows inserted or removed above the table,
+        // as well as vertically merged headers whose span differs from or matches the base.
         public static int FindModHeaderRow(object[,] mod, int modRows, int modCols, int levels, Dictionary<string, int> baseLabels, int preferred, out string[] modLabels, out int matched)
+        {
+            return FindModHeaderRow(mod, modRows, modCols, levels, baseLabels, preferred, out modLabels, out matched, null);
+        }
+
+        public static int FindModHeaderRow(object[,] mod, int modRows, int modCols, int levels, Dictionary<string, int> baseLabels, int preferred, out string[] modLabels, out int matched, HeaderMergeMap modMerges)
         {
             modLabels = new string[modCols + 1];
             matched = 0;
             int bestRow = 0;
+            int bestScore = -1;
             int limit = Math.Min(modRows, ScanRows + MaxHeaderLevels);
             for (int h = levels; h <= limit; h++)
             {
-                string[] labels = BuildLabels(mod, h - levels + 1, h, modCols);
-                int m = 0;
-                for (int c = 1; c <= modCols; c++)
-                {
-                    if (labels[c].Length > 0 && baseLabels.ContainsKey(labels[c])) m++;
-                }
-                // Prefer the base's own header row on a tie, so an unchanged form never moves
-                if (m > matched || (m == matched && m > 0 && h == preferred))
+                int candTop = h - levels + 1;
+                string[] labels = BuildLabels(mod, candTop, h, modCols, modMerges);
+                int m = CountLabelMatches(labels, modCols, baseLabels);
+                // Prefer windows that start at an actual label row, cover any vertical merge, and match preferred row
+                int tie = (RowHasText(mod, candTop, modCols) ? 4 : 0)
+                        + (!HeaderMergeExtendsPast(mod, candTop, h, modCols, modMerges) ? 2 : 0)
+                        + (h == preferred ? 1 : 0);
+                if (m > matched || (m == matched && m > 0 && tie > bestScore))
                 {
                     matched = m;
+                    bestScore = tie;
                     bestRow = h;
                     modLabels = labels;
                 }
             }
+            if (modMerges != null && bestRow > 0)
+            {
+                int candTop = Math.Max(1, bestRow - levels + 1);
+                int extended = bestRow;
+                while (extended < modRows && extended - candTop < 8 && HeaderMergeExtendsPast(mod, candTop, extended, modCols, modMerges))
+                    extended++;
+                if (extended != bestRow)
+                {
+                    bestRow = extended;
+                    modLabels = BuildLabels(mod, candTop, bestRow, modCols, modMerges);
+                    matched = CountLabelMatches(modLabels, modCols, baseLabels);
+                }
+            }
+            if (matched < 2 && levels > 1)
+            {
+                int detTop;
+                int detH = DetectHeaderRow(mod, modRows, modCols, out detTop, modMerges);
+                if (detH > 0)
+                {
+                    string[] detLabels = BuildLabels(mod, detTop, detH, modCols, modMerges);
+                    int detMatched = CountLabelMatches(detLabels, modCols, baseLabels);
+                    if (detMatched > matched)
+                    {
+                        matched = detMatched;
+                        bestRow = detH;
+                        modLabels = detLabels;
+                    }
+                }
+            }
             return bestRow;
+        }
+
+        private static int CountLabelMatches(string[] labels, int cols, Dictionary<string, int> baseLabels)
+        {
+            int m = 0;
+            for (int c = 1; c <= cols; c++)
+            {
+                if (labels[c].Length > 0 && baseLabels.ContainsKey(labels[c])) m++;
+            }
+            return m;
+        }
+
+        private static bool RowHasText(object[,] a, int r, int cols)
+        {
+            for (int c = 1; c <= cols; c++) if (T(a, r, c).Length > 0) return true;
+            return false;
         }
 
         public static string Describe(SheetLayout l, string[] baseLabels)

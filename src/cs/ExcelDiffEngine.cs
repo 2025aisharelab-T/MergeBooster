@@ -461,11 +461,13 @@ namespace ExcelDiffAggregator
                             }
 
                             object[,] modArr;
+                            HeaderMergeMap modMerges;
                             try
                             {
                                 int rMaxMod, cMaxMod;
                                 GetSheetBounds(wsMod, out rMaxMod, out cMaxMod);
                                 modArr = GetRangeValueArray(wsMod, rMaxMod, cMaxMod);
+                                modMerges = GetHeaderMergeMap(wsMod, rMaxMod, cMaxMod);
                             }
                             finally
                             {
@@ -474,7 +476,7 @@ namespace ExcelDiffAggregator
 
                             int sameBefore = st.AlreadySame;
                             int sheetPlanned = AnalyzeSheet(st, modArr, modFileName, opt, result.Items, ref seq, ref userRememberedChoice,
-                                logger, tracker, sheetStart, sheetSpan, sheetLabel);
+                                logger, tracker, sheetStart, sheetSpan, sheetLabel, modMerges);
                             filePlanned += sheetPlanned;
 
                             tracker.Report(sheetEnd, sheetLabel + " · 분석 완료", true);
@@ -545,6 +547,7 @@ namespace ExcelDiffAggregator
                                 Values = sst.BaseArr,
                                 Rows = sst.BaseRows,
                                 Cols = sst.BaseCols,
+                                HeaderTop = sst.HeaderTop,
                                 HeaderRow = sst.HeaderRow
                             };
                             snapshots[it.SheetName] = ps;
@@ -1007,9 +1010,10 @@ namespace ExcelDiffAggregator
                             int rMax, cMax;
                             GetSheetBounds(ws, out rMax, out cMax);
                             object[,] arr = GetRangeValueArray(ws, rMax, cMax);
+                            HeaderMergeMap merges = GetHeaderMergeMap(ws, rMax, cMax);
                             string[] labels;
                             int matched;
-                            if (LayoutDetector.FindModHeaderRow(arr, arr.GetUpperBound(0), arr.GetUpperBound(1), levels, st.BaseHeader, st.HeaderRow, out labels, out matched) > 0
+                            if (LayoutDetector.FindModHeaderRow(arr, arr.GetUpperBound(0), arr.GetUpperBound(1), levels, st.BaseHeader, st.HeaderRow, out labels, out matched, merges) > 0
                                 && matched > bestMatched)
                             {
                                 bestMatched = matched;
@@ -1063,6 +1067,7 @@ namespace ExcelDiffAggregator
                 st.BaseRows = rMax;
                 st.BaseCols = cMax;
                 st.BaseArr = GetRangeValueArray(ws, rMax, cMax);
+                st.BaseMerges = GetHeaderMergeMap(ws, rMax, cMax);
                 st.NextNewRow = rMax + 1;
 
                 // Formula cells are always locked in fill-empty-only mode, so read the mask in that case too
@@ -1154,8 +1159,8 @@ namespace ExcelDiffAggregator
             if (sheetHeader)
             {
                 // Chosen in the base-file dashboard for this sheet only
-                header = Math.Min(sheetSet.HeaderRow, Math.Max(1, st.BaseRows));
-                top = header;
+                int chosen = Math.Min(sheetSet.HeaderRow, Math.Max(1, st.BaseRows));
+                LayoutDetector.ResolveManualHeaderSpan(st.BaseArr, chosen, st.BaseRows, cols, st.BaseMerges, out top, out header);
             }
             else if (!opt.AutoLayout)
             {
@@ -1164,17 +1169,17 @@ namespace ExcelDiffAggregator
             }
             else if (opt.HeaderRow > 0)
             {
-                header = opt.HeaderRow;
-                top = header;
+                int chosen = Math.Min(opt.HeaderRow, Math.Max(1, st.BaseRows));
+                LayoutDetector.ResolveManualHeaderSpan(st.BaseArr, chosen, st.BaseRows, cols, st.BaseMerges, out top, out header);
             }
             else
             {
-                header = LayoutDetector.DetectHeaderRow(st.BaseArr, st.BaseRows, cols, out top);
+                header = LayoutDetector.DetectHeaderRow(st.BaseArr, st.BaseRows, cols, out top, st.BaseMerges);
             }
 
             st.HeaderTop = top;
             st.HeaderRow = header;
-            st.HeaderByCol = LayoutDetector.BuildLabels(st.BaseArr, top, header, cols);
+            st.HeaderByCol = LayoutDetector.BuildLabels(st.BaseArr, top, header, cols, st.BaseMerges);
             st.BaseHeader = LayoutDetector.LabelMap(st.HeaderByCol);
 
             if (sheetPosition)
@@ -1363,6 +1368,87 @@ namespace ExcelDiffAggregator
             return mask;
         }
 
+        // Reads merged cell bounds in the top rows (where headers live) so vertically merged
+        // headers (e.g. rows 4..6) are recognized as one header block instead of empty data rows.
+        internal static HeaderMergeMap GetHeaderMergeMap(dynamic ws, int rMax, int cMax)
+        {
+            int scanRows = Math.Min(rMax, 40);
+            int scanCols = cMax;
+            if (scanRows < 1 || scanCols < 1) return null;
+
+            dynamic block = null;
+            try
+            {
+                block = ws.Range[ws.Cells[1, 1], ws.Cells[scanRows, scanCols]];
+                object anyMerged = block.MergeCells;
+                if (anyMerged is bool && !(bool)anyMerged) return null;
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                if ((object)block != null) { try { Marshal.ReleaseComObject((object)block); } catch {} }
+            }
+
+            HeaderMergeMap map = new HeaderMergeMap(scanRows, scanCols);
+            bool found = false;
+            for (int r = 1; r <= scanRows; r++)
+            {
+                dynamic rowRng = null;
+                try
+                {
+                    rowRng = ws.Range[ws.Cells[r, 1], ws.Cells[r, scanCols]];
+                    object rowMerged = rowRng.MergeCells;
+                    if (rowMerged is bool && !(bool)rowMerged) continue;
+                }
+                catch
+                {
+                    continue;
+                }
+                finally
+                {
+                    if ((object)rowRng != null) { try { Marshal.ReleaseComObject((object)rowRng); } catch {} }
+                }
+
+                for (int c = 1; c <= scanCols; c++)
+                {
+                    int knownRight = map.RightCol(r, c);
+                    if (knownRight > 0)
+                    {
+                        c = knownRight;
+                        continue;
+                    }
+                    dynamic cell = null;
+                    dynamic area = null;
+                    try
+                    {
+                        cell = ws.Cells[r, c];
+                        object mc = cell.MergeCells;
+                        if (mc is bool && (bool)mc)
+                        {
+                            area = cell.MergeArea;
+                            int top = Convert.ToInt32(area.Row);
+                            int left = Convert.ToInt32(area.Column);
+                            int bot = top + Convert.ToInt32(area.Rows.Count) - 1;
+                            int right = left + Convert.ToInt32(area.Columns.Count) - 1;
+                            map.AddMerge(top, left, bot, right);
+                            found = true;
+                            c = right;
+                        }
+                    }
+                    catch { }
+                    finally
+                    {
+                        if ((object)area != null) { try { Marshal.ReleaseComObject((object)area); } catch {} }
+                        if ((object)cell != null) { try { Marshal.ReleaseComObject((object)cell); } catch {} }
+                    }
+                }
+            }
+            return found ? map : null;
+        }
+
         private static string[] ReadHeaderRow(object[,] arr, int headerRow, int cols)
         {
             string[] headers = new string[cols + 1];
@@ -1449,7 +1535,8 @@ namespace ExcelDiffAggregator
             ProgressTracker tracker,
             double sheetStart,
             double sheetSpan,
-            string sheetLabel)
+            string sheetLabel,
+            HeaderMergeMap modMerges = null)
         {
             if (st.KeyError) return 0;
 
@@ -1476,12 +1563,12 @@ namespace ExcelDiffAggregator
                     if (opt.AutoLayout)
                     {
                         int matched;
-                        modHeader = LayoutDetector.FindModHeaderRow(modArr, mRows, mCols, levels, st.BaseHeader, st.HeaderRow, out modLabels, out matched);
+                        modHeader = LayoutDetector.FindModHeaderRow(modArr, mRows, mCols, levels, st.BaseHeader, st.HeaderRow, out modLabels, out matched, modMerges);
                     }
                     else
                     {
                         modHeader = st.HeaderRow;
-                        modLabels = LayoutDetector.BuildLabels(modArr, st.HeaderTop, st.HeaderRow, mCols);
+                        modLabels = LayoutDetector.BuildLabels(modArr, st.HeaderTop, st.HeaderRow, mCols, modMerges);
                     }
                     if (modHeader == 0)
                     {

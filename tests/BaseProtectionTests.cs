@@ -120,6 +120,56 @@ namespace ExcelDiffAggregator.Tests
             int matched;
             int mh = LayoutDetector.FindModHeaderRow(modShifted, 4, 3, 1, baseLabels, 2, out modLabels, out matched);
             Check(mh == 3 && matched == 3, "수정본에 제목 행이 더 있어도 머리글 3행을 찾음 (실제 " + mh + "행, 일치 " + matched + "개)");
+
+            // 세로 병합된 머리글 (4~6행이 하나의 머리글 블록인 경우: 5~6행은 값이 비어 있음)
+            object[,] vertHeader = Grid(
+                R(),
+                R(),
+                R(),
+                R("순번", "입주기관명", "업무명(시스템명)", "IRM", "광주센터 담당자", "연락처"),
+                R(),
+                R(),
+                R(1, "지식재산처", "특허넷", "홍길동", "김담당", "062-000-0001"),
+                R(2, "기상청", "기상시스템", "이몽룡", "박담당", "062-000-0002"));
+            HeaderMergeMap vertMerges = new HeaderMergeMap(8, 6);
+            for (int c = 1; c <= 6; c++) vertMerges.AddMerge(4, c, 6, c);
+            h = LayoutDetector.DetectHeaderRow(vertHeader, 8, 6, out top, vertMerges);
+            string[] vLabels = LayoutDetector.BuildLabels(vertHeader, top, h, 6, vertMerges);
+            Check(top == 4 && h == 6, "세로 병합 머리글: 4~6행 전체를 머리글로 인식 (실제 " + top + "~" + h + ")");
+            Check(vLabels[2] == "입주기관명" && vLabels[6] == "연락처", "세로 병합 머리글: 열 이름 유지 (B='" + vLabels[2] + "', F='" + vLabels[6] + "')");
+            SheetProfile vp = BaseAnalyzer.Profile("Sheet1", vertHeader, null, 8, 6, null, new MergeOptions(), vertMerges);
+            Check(vp.HeaderTop == 4 && vp.HeaderRow == 6 && vp.DataRows == 2 && vp.BlankKeyRows == 0,
+                "세로 병합 프로파일: 5~6행을 빈 데이터 행으로 오인하지 않음 (데이터 " + vp.DataRows + "행, 빈키 " + vp.BlankKeyRows + ")");
+
+            // 직접 지정 시 4행 또는 6행을 지정해도 병합된 4~6행 전체 범위를 유지
+            int manTop, manBot;
+            LayoutDetector.ResolveManualHeaderSpan(vertHeader, 6, 8, 6, vertMerges, out manTop, out manBot);
+            Check(manTop == 4 && manBot == 6, "세로 병합 직접 지정(6행): 4~6행으로 확장 (실제 " + manTop + "~" + manBot + ")");
+
+            // 앞열은 세로 병합(4~5행), 뒷열은 가로 병합+하위열(4행>5행)인 혼합 다단 머리글
+            object[,] mixedHeader = Grid(
+                R("순번", "기관명", "업무명", "담당", "연락처", null),
+                R(null, null, null, null, "전화", "이메일"),
+                R(1, "기상청", "예보", "홍길동", "062-1111", "a@b.kr"),
+                R(2, "지식재산처", "특허", "김철수", "062-2222", "c@d.kr"));
+            h = LayoutDetector.DetectHeaderRow(mixedHeader, 4, 6, out top);
+            string[] mixLabels = LayoutDetector.BuildLabels(mixedHeader, top, h, 6);
+            Check(top == 1 && h == 2 && mixLabels[5] == "연락처 > 전화" && mixLabels[6] == "연락처 > 이메일",
+                "혼합 병합 다단 머리글: 앞열 세로병합+뒷열 분할도 1~2행으로 인식 (실제 " + top + "~" + h + ", E='" + mixLabels[5] + "')");
+
+            // 수정본에서 제목 행이 줄어 병합 머리글이 3~5행으로 당겨진 경우도 마지막 행(5행)으로 맞춤
+            object[,] modVertShifted = Grid(
+                R(),
+                R(),
+                R("순번", "입주기관명", "업무명(시스템명)", "IRM", "광주센터 담당자", "연락처"),
+                R(),
+                R(),
+                R(1, "기상청", "기상시스템", "이몽룡", "박담당", "062-000-0002"));
+            HeaderMergeMap modVertMerges = new HeaderMergeMap(6, 6);
+            for (int c = 1; c <= 6; c++) modVertMerges.AddMerge(3, c, 5, c);
+            Dictionary<string, int> vBaseMap = LayoutDetector.LabelMap(vLabels);
+            int vmh = LayoutDetector.FindModHeaderRow(modVertShifted, 6, 6, 3, vBaseMap, 6, out modLabels, out matched, modVertMerges);
+            Check(vmh == 5 && matched == 6, "세로 병합 수정본 이동: 3~5행 병합 머리글의 끝(5행)을 찾음 (실제 " + vmh + "행, 일치 " + matched + "개)");
         }
 
         // ---------- workbook helpers ----------
@@ -297,7 +347,56 @@ namespace ExcelDiffAggregator.Tests
             Check(Cell(mAfter, 3, 2) == "교체", "기준 글자가 같은 3행은 채움 (B3='" + Cell(mAfter, 3, 2) + "')");
             Check(r.Count(ChangeStatus.Misaligned) == 2, "'기준 불일치로 건너뜀' 2건 (실제 " + r.Count(ChangeStatus.Misaligned) + ")");
 
+            Console.WriteLine("\n===== Excel 실제 파일: 4~6행 세로 병합 머리글 인식 및 취합 =====");
+            string vhBase = Path.Combine(dir, "vert_header_base.xlsx");
+            string vhMod = Path.Combine(dir, "vert_header_mod.xlsx");
+            WriteVertMergedBook(excelType, vhBase, "Sheet1", 4, 6, new object[,] {
+                { 1, "지식재산처", "특허넷", null, null },
+                { 2, "기상청", "기상시스템", null, null }
+            });
+            WriteVertMergedBook(excelType, vhMod, "Sheet1", 3, 5, new object[,] {
+                { 1, "기상청", "기상시스템", "박담당", "062-222-3333" }
+            });
+            List<SheetProfile> vhProfiles = BaseAnalyzer.Analyze(vhBase, new MergeOptions(), null);
+            Check(vhProfiles.Count == 1 && vhProfiles[0].HeaderTop == 4 && vhProfiles[0].HeaderRow == 6 && vhProfiles[0].BlankKeyRows == 0,
+                "Excel 분석: 4~6행 세로 병합 머리글 인식 (실제 " + vhProfiles[0].HeaderTop + "~" + vhProfiles[0].HeaderRow + ", 빈키 " + vhProfiles[0].BlankKeyRows + ")");
+            r = Run(Defaults(vhBase, vhMod));
+            object[,] vhAfter = ReadAll(excelType, vhBase, "Sheet1", out aRows, out aCols);
+            Check(Cell(vhAfter, 8, 4) == "박담당" && Cell(vhAfter, 8, 5) == "062-222-3333" && Cell(vhAfter, 5, 4) == "" && Cell(vhAfter, 6, 4) == "",
+                "Excel 취합: 5~6행 병합 머리글은 건드리지 않고 8행 데이터만 채움 (D8='" + Cell(vhAfter, 8, 4) + "', E8='" + Cell(vhAfter, 8, 5) + "')");
+
             RunSampleFiles(excelType, dir);
+        }
+
+        private static void WriteVertMergedBook(Type excelType, string path, string sheetName, int headerTop, int headerBot, object[,] dataRows)
+        {
+            dynamic excel = Activator.CreateInstance(excelType);
+            try
+            {
+                excel.Visible = false;
+                excel.DisplayAlerts = false;
+                dynamic wb = excel.Workbooks.Add();
+                dynamic ws = wb.Worksheets[1];
+                ws.Name = sheetName;
+                string[] headers = { "순번", "입주기관명", "업무명(시스템명)", "담당자", "연락처" };
+                for (int c = 1; c <= headers.Length; c++)
+                {
+                    ws.Cells[headerTop, c].Value2 = headers[c - 1];
+                    ws.Range[ws.Cells[headerTop, c], ws.Cells[headerBot, c]].Merge();
+                }
+                int rows = dataRows.GetLength(0), cols = dataRows.GetLength(1);
+                for (int r = 0; r < rows; r++)
+                    for (int c = 0; c < cols; c++)
+                        if (dataRows[r, c] != null) ws.Cells[headerBot + 1 + r, c + 1].Value2 = dataRows[r, c];
+                wb.SaveAs(path);
+                wb.Close(false);
+                Marshal.ReleaseComObject((object)wb);
+            }
+            finally
+            {
+                try { excel.Quit(); } catch { }
+                try { Marshal.ReleaseComObject((object)excel); } catch { }
+            }
         }
 
         // ---------- offline: the real analysis code on in-memory values, no Excel needed ----------

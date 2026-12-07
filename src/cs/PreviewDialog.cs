@@ -756,7 +756,9 @@ namespace ExcelDiffAggregator
                 e.CellStyle.SelectionBackColor = Blend(e.CellStyle.BackColor, grid.DefaultCellStyle.SelectionBackColor);
                 e.CellStyle.SelectionForeColor = e.CellStyle.ForeColor;
             }
-            else if (current.Data != null && row == current.Data.HeaderRow)
+            else if (current.Data != null && current.Data.HeaderRow > 0
+                     && row >= (current.Data.HeaderTop > 0 ? current.Data.HeaderTop : current.Data.HeaderRow)
+                     && row <= current.Data.HeaderRow)
             {
                 e.CellStyle.BackColor = CellHeaderRow;
                 e.CellStyle.Font = gridBoldFont;

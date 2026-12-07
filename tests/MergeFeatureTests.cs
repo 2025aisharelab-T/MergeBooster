@@ -680,9 +680,9 @@ namespace ExcelDiffAggregator.Tests
                 BasePath = @"D:\work\연령별인구현황.xlsx", Elapsed = TimeSpan.FromSeconds(12.4), FillEmptyOnly = true,
                 Filled = 110, ReportPath = null, BackupPath = @"D:\work\연령별인구현황_backup_20261120_111403.xlsx"
             };
-            ok.Files.Add(new ResultSummary.FileStat { Name = "연령별인구현황_A.xlsx", Filled = 40 });
-            ok.Files.Add(new ResultSummary.FileStat { Name = "연령별인구현황_C 원본변경.xlsx", Filled = 70 });
-            ok.Sheets.Add(new ResultSummary.SheetStat { Name = "연령별인구현황", Layout = "머리글 1행 · 기준열 A(행정구역)", Filled = 110 });
+            ok.Files.Add(new ResultSummary.FileStat { Name = "(광주2과) 입주기관 비상 연락_ 2026.11.기준_지식재산처.xlsx", Filled = 323 });
+            ok.Files.Add(new ResultSummary.FileStat { Name = "(광주2과) 입주기관 비상 연락_2026.11.기준(기상청) (2).xlsx", Filled = 40 });
+            ok.Sheets.Add(new ResultSummary.SheetStat { Name = "Sheet1", Layout = "머리글 4~6행 · 기준열 B(입주기관명) + C(업무명(시스템명))", Filled = 363 });
             using (ResultDashboardDialog dlg = new ResultDashboardDialog(ok, null))
             {
                 Capture(dlg, Path.Combine(outDir, "ui_dashboard_ok.png"));
@@ -703,6 +703,10 @@ namespace ExcelDiffAggregator.Tests
             using (ResultDashboardDialog dlg = new ResultDashboardDialog(warn, null))
             {
                 Capture(dlg, Path.Combine(outDir, "ui_dashboard_review.png"));
+            }
+            using (ManualDialog dlg = new ManualDialog())
+            {
+                Capture(dlg, Path.Combine(outDir, "ui_manual.png"));
             }
             Console.WriteLine("UI 렌더링 저장: " + outDir);
         }

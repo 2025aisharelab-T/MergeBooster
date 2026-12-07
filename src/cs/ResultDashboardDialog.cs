@@ -263,8 +263,10 @@ namespace ExcelDiffAggregator
     // One stacked horizontal bar per modified file: filled / protected / conflict / skipped rows
     public class FileBarsChart : Control
     {
-        private const int RowHeight = 34;
+        private const int RowHeight = 36;
         private readonly List<ResultSummary.FileStat> files;
+        private readonly ToolTip tip = new ToolTip { AutoPopDelay = 15000 };
+        private int hoveredIndex = -1;
 
         public FileBarsChart(List<ResultSummary.FileStat> files)
         {
@@ -276,6 +278,89 @@ namespace ExcelDiffAggregator
         public int PreferredLogicalHeight()
         {
             return Math.Max(1, files.Count) * RowHeight + 4;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (files.Count == 0) return;
+            int rowH = Math.Max(1, this.Height / files.Count);
+            int idx = e.Y / rowH;
+            if (idx < 0 || idx >= files.Count) idx = -1;
+            if (idx != hoveredIndex)
+            {
+                hoveredIndex = idx;
+                tip.SetToolTip(this, idx >= 0 ? files[idx].Name + "\n" + FormatSummary(files[idx]) : "");
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (hoveredIndex != -1)
+            {
+                hoveredIndex = -1;
+                tip.SetToolTip(this, "");
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) tip.Dispose();
+            base.Dispose(disposing);
+        }
+
+        private static string FormatSummary(ResultSummary.FileStat f)
+        {
+            return f.Total == 0
+                ? "변경 없음"
+                : string.Format("채움 {0:N0}  ·  보호 {1:N0}  ·  충돌 {2:N0}  ·  건너뜀 {3:N0}", f.Filled, f.Protected, f.Conflict, f.SkippedRows);
+        }
+
+        // Shrinks the filename font (down to 6.5pt) so the full name stays readable without clipping;
+        // wraps onto two lines only if an unusually long name still exceeds the column at 6.5pt.
+        private static void DrawFileName(Graphics g, string name, Font baseFont, Rectangle rect, Color color)
+        {
+            TextFormatFlags singleFlags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+            for (float size = baseFont.Size; size >= 6.5f - 0.01f; size -= 0.5f)
+            {
+                using (Font f = Math.Abs(size - baseFont.Size) < 0.01f ? null : new Font(baseFont.FontFamily, size, baseFont.Style))
+                {
+                    Font use = f ?? baseFont;
+                    if (TextRenderer.MeasureText(g, name, use, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width <= rect.Width)
+                    {
+                        TextRenderer.DrawText(g, name, use, rect, color, singleFlags);
+                        return;
+                    }
+                }
+            }
+
+            using (Font minFont = new Font(baseFont.FontFamily, 6.5f, baseFont.Style))
+            {
+                string wrapped = WrapTwoLines(g, name, minFont, rect.Width);
+                TextRenderer.DrawText(g, wrapped, minFont, rect, color,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
+        }
+
+        private static string WrapTwoLines(Graphics g, string text, Font font, int maxWidth)
+        {
+            if (string.IsNullOrEmpty(text) || maxWidth <= 0) return text ?? "";
+            int fit = 0;
+            for (int len = 1; len <= text.Length; len++)
+            {
+                if (TextRenderer.MeasureText(g, text.Substring(0, len), font, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width > maxWidth)
+                    break;
+                fit = len;
+            }
+            if (fit <= 0 || fit >= text.Length) return text;
+            int split = fit;
+            for (int i = fit; i >= Math.Max(1, fit - 8); i--)
+            {
+                char ch = text[i - 1];
+                if (ch == ' ' || ch == '_' || ch == '-') { split = i; break; }
+            }
+            return text.Substring(0, split).TrimEnd() + "\n" + text.Substring(split).TrimStart();
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -293,23 +378,30 @@ namespace ExcelDiffAggregator
             }
 
             int rowH = this.Height / Math.Max(1, files.Count);
-            int nameW = (int)(this.Width * 0.27);
-            int valuesW = SoftGraphics.Px(236);
-            int barX = nameW + SoftGraphics.Px(10);
-            int barW = Math.Max(SoftGraphics.Px(40), this.Width - barX - valuesW - SoftGraphics.Px(10));
             int barH = SoftGraphics.Px(14);
             int max = 1;
             foreach (ResultSummary.FileStat f in files) max = Math.Max(max, f.Total);
 
             using (Font small = new Font(this.Font.FontFamily, 8.5F))
             {
+                int valuesW = SoftGraphics.Px(120);
+                foreach (ResultSummary.FileStat f in files)
+                {
+                    int w = TextRenderer.MeasureText(g, FormatSummary(f), small, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width + SoftGraphics.Px(8);
+                    if (w > valuesW) valuesW = w;
+                }
+                valuesW = Math.Min(SoftGraphics.Px(240), valuesW);
+                int barW = Math.Min(SoftGraphics.Px(150), Math.Max(SoftGraphics.Px(80), (int)(this.Width * 0.21)));
+                int nameW = Math.Max(SoftGraphics.Px(160), this.Width - barW - valuesW - SoftGraphics.Px(22));
+                int barX = nameW + SoftGraphics.Px(10);
+                barW = Math.Max(SoftGraphics.Px(40), this.Width - barX - valuesW - SoftGraphics.Px(10));
+
                 for (int i = 0; i < files.Count; i++)
                 {
                     ResultSummary.FileStat f = files[i];
                     int y = i * rowH;
-                    Rectangle nameRect = new Rectangle(SoftGraphics.Px(4), y, nameW - SoftGraphics.Px(4), rowH);
-                    TextRenderer.DrawText(g, f.Name, this.Font, nameRect, text,
-                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                    Rectangle nameRect = new Rectangle(SoftGraphics.Px(4), y, nameW - SoftGraphics.Px(6), rowH);
+                    DrawFileName(g, f.Name, this.Font, nameRect, text);
 
                     Rectangle track = new Rectangle(barX, y + (rowH - barH) / 2, barW, barH);
                     using (GraphicsPath path = SoftGraphics.RoundedPath(track, barH / 2))
@@ -330,9 +422,7 @@ namespace ExcelDiffAggregator
                         g.Clip = oldClip;
                     }
 
-                    string summary = f.Total == 0
-                        ? "변경 없음"
-                        : string.Format("채움 {0:N0}  ·  보호 {1:N0}  ·  충돌 {2:N0}  ·  건너뜀 {3:N0}", f.Filled, f.Protected, f.Conflict, f.SkippedRows);
+                    string summary = FormatSummary(f);
                     Rectangle valRect = new Rectangle(this.Width - valuesW, y, valuesW - SoftGraphics.Px(2), rowH);
                     TextRenderer.DrawText(g, summary, small, valRect, muted,
                         TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);

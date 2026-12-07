@@ -32,6 +32,7 @@ namespace ExcelDiffAggregator
         public string Name = "";
         public object[,] Values;        // 원본 값 (1부터)
         public bool[,] Formula;         // 수식 칸 표시 (null 가능)
+        public HeaderMergeMap Merges;   // 상단 병합 영역 (null 가능)
         public int Rows;                // 사용 범위 행 수
         public int Cols;                // 사용 범위 열 수
         public int LastDataRow;         // 값이 있는 마지막 행
@@ -162,9 +163,10 @@ namespace ExcelDiffAggregator
                         object[,] values = ExcelDiffEngine.GetRangeValueArray(ws, rMax, cMax);
                         int formulaCount;
                         bool[,] mask = ExcelDiffEngine.GetFormulaMask(ws, rMax, cMax, out formulaCount);
+                        HeaderMergeMap merges = ExcelDiffEngine.GetHeaderMergeMap(ws, rMax, cMax);
                         SheetSetting set = null;
                         if (opt != null && opt.SheetSettings != null) opt.SheetSettings.TryGetValue(name, out set);
-                        result.Add(Profile(name, values, mask, rMax, cMax, set, opt));
+                        result.Add(Profile(name, values, mask, rMax, cMax, set, opt, merges));
                     }
                     finally
                     {
@@ -192,11 +194,17 @@ namespace ExcelDiffAggregator
         // plus the counts the dashboard shows. rows/cols = used range; values may be a little larger.
         public static SheetProfile Profile(string name, object[,] values, bool[,] formula, int rows, int cols, SheetSetting setting, MergeOptions opt)
         {
+            return Profile(name, values, formula, rows, cols, setting, opt, null);
+        }
+
+        public static SheetProfile Profile(string name, object[,] values, bool[,] formula, int rows, int cols, SheetSetting setting, MergeOptions opt, HeaderMergeMap merges)
+        {
             if (opt == null) opt = new MergeOptions();
             SheetProfile p = new SheetProfile();
             p.Name = name ?? "";
             p.Values = values;
             p.Formula = formula;
+            p.Merges = merges;
             p.Setting = setting != null ? setting.Clone() : new SheetSetting();
             if (values != null)
             {
@@ -210,22 +218,22 @@ namespace ExcelDiffAggregator
             int top = 0, header;
             if (p.Setting.HeaderRow > 0)
             {
-                header = Math.Min(p.Setting.HeaderRow, Math.Max(1, p.Rows));
-                top = header;
+                int chosen = Math.Min(p.Setting.HeaderRow, Math.Max(1, p.Rows));
+                LayoutDetector.ResolveManualHeaderSpan(values, chosen, p.Rows, p.Cols, merges, out top, out header);
             }
             else if (opt.HeaderRow > 0)
             {
-                header = opt.HeaderRow;
-                top = header;
+                int chosen = Math.Min(opt.HeaderRow, Math.Max(1, p.Rows));
+                LayoutDetector.ResolveManualHeaderSpan(values, chosen, p.Rows, p.Cols, merges, out top, out header);
             }
             else
             {
-                header = LayoutDetector.DetectHeaderRow(values, p.Rows, p.Cols, out top);
+                header = LayoutDetector.DetectHeaderRow(values, p.Rows, p.Cols, out top, merges);
                 p.HeaderAuto = true;
             }
             p.HeaderTop = top;
             p.HeaderRow = header;
-            p.Labels = LayoutDetector.BuildLabels(values, top, header, p.Cols);
+            p.Labels = LayoutDetector.BuildLabels(values, top, header, p.Cols, merges);
 
             // ---- what "자동" would pick (typed global key first, like the merge does) ----
             if (opt.UseKeyMatching)
