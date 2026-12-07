@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>머지부스터 (Merge Booster) v3.5 - 2026 말하는 대로, 바이브 코딩 페스타 설명자료</title>
+<style>
+  @page {
+    size: A4 portrait;
+    margin: 10mm 12mm;
+  }
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    font-family: 'Malgun Gothic', '맑은 고딕', 'Segoe UI', sans-serif;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  body {
+    background: #FFFFFF;
+    color: #0F172A;
+    font-size: 11px;
+    line-height: 1.48;
+  }
+  .page {
+    width: 100%;
+    page-break-after: always;
+    break-after: page;
+  }
+  .page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+
+  /* Page Header Strip */
+  .page-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1.5px solid #E2E8F0;
+    padding-bottom: 6px;
+    margin-bottom: 11px;
+    font-size: 9.5px;
+    color: #64748B;
+  }
+  .page-top strong { color: #4F46E5; font-weight: 700; }
+
+  /* Cover Banner on Page 1 */
+  .hero {
+    background: linear-gradient(135deg, #EEF2FF 0%, #F8FAFC 100%);
+    border: 1.5px solid #C7D2FE;
+    border-radius: 14px;
+    padding: 15px 18px;
+    margin-bottom: 12px;
+  }
+  .hero-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+  }
+  .pill {
+    display: inline-block;
+    background: #6366F1;
+    color: #FFFFFF;
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 2px 10px;
+    border-radius: 9999px;
+  }
+  .pill-soft {
+    display: inline-block;
+    background: #FFFFFF;
+    color: #4F46E5;
+    border: 1px solid #A5B4FC;
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 2px 10px;
+    border-radius: 9999px;
+  }
+  .hero h1 {
+    font-size: 20px;
+    font-weight: 800;
+    color: #0F172A;
+    letter-spacing: -0.3px;
+    margin-bottom: 4px;
+  }
+  .hero p {
+    font-size: 11px;
+    color: #334155;
+  }
+
+  /* Headings */
+  .ch-title {
+    font-size: 14px;
+    font-weight: 800;
+    color: #0F172A;
+    margin: 0 0 9px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .ch-num {
+    background: #6366F1;
+    color: #FFFFFF;
+    font-size: 10.5px;
+    font-weight: 800;
+    padding: 2px 8px;
+    border-radius: 6px;
+  }
+  h3 {
+    font-size: 11.8px;
+    font-weight: 700;
+    color: #1E293B;
+    margin: 10px 0 6px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  h3::before {
+    content: '';
+    width: 3.5px;
+    height: 12px;
+    background: #6366F1;
+    border-radius: 2px;
+    display: inline-block;
+  }
+
+  /* Cards & Tables */
+  .card {
+    background: #F8FAFC;
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
+    padding: 9px 11px;
+    margin-bottom: 9px;
+  }
+  .card-white {
+    background: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 10px;
+    padding: 9px 11px;
+    margin-bottom: 9px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 10.2px;
+    margin-bottom: 9px;
+  }
+  th, td {
+    border: 1px solid #CBD5E1;
+    padding: 5.5px 7.5px;
+    text-align: left;
+    vertical-align: top;
+  }
+  th {
+    background: #F1F5F9;
+    color: #0F172A;
+    font-weight: 700;
+  }
+  .tag-red { color: #DC2626; font-weight: 700; }
+  .tag-blue { color: #4F46E5; font-weight: 700; }
+  .tag-green { color: #059669; font-weight: 700; }
+
+  /* Architecture Pipeline */
+  .flow {
+    display: flex;
+    align-items: stretch;
+    justify-content: space-between;
+    gap: 5px;
+    margin: 7px 0 10px;
+  }
+  .flow-step {
+    flex: 1;
+    background: #EEF2FF;
+    border: 1px solid #C7D2FE;
+    border-radius: 8px;
+    padding: 7px 6px;
+    text-align: center;
+  }
+  .flow-step .st-k {
+    font-size: 9px;
+    font-weight: 800;
+    color: #4F46E5;
+    display: block;
+    margin-bottom: 2px;
+  }
+  .flow-step .st-t {
+    font-size: 10px;
+    font-weight: 700;
+    color: #0F172A;
+    display: block;
+    margin-bottom: 2px;
+  }
+  .flow-step .st-d {
+    font-size: 9px;
+    color: #475569;
+    line-height: 1.3;
+  }
+  .flow-arrow {
+    display: flex;
+    align-items: center;
+    color: #6366F1;
+    font-weight: 800;
+    font-size: 13px;
+  }
+
+  /* Grids & Screenshots */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 9px;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-bottom: 9px;
+  }
+  .shot-box {
+    background: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 10px;
+    padding: 7px;
+    text-align: center;
+  }
+  .shot-box img {
+    max-width: 100%;
+    height: auto;
+    border-radius: 6px;
+    border: 1px solid #E2E8F0;
+    display: block;
+    margin: 0 auto 5px;
+  }
+  .shot-cap {
+    font-size: 9.8px;
+    font-weight: 700;
+    color: #334155;
+  }
+  .shot-sub {
+    font-size: 9.2px;
+    color: #64748B;
+    font-weight: 400;
+  }
+
+  .bullet-list {
+    padding-left: 15px;
+    color: #334155;
+    font-size: 10.3px;
+  }
+  .bullet-list li {
+    margin-bottom: 3.5px;
+  }
+
+  /* KPI Strip on Page 4 */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    margin: 8px 0 11px;
+  }
+  .kpi {
+    background: #F8FAFC;
+    border: 1px solid #C7D2FE;
+    border-radius: 10px;
+    padding: 9px 10px;
+    text-align: center;
+  }
+  .kpi .num {
+    font-size: 17px;
+    font-weight: 800;
+    color: #4F46E5;
+    display: block;
+    margin-bottom: 2px;
+  }
+  .kpi .lbl {
+    font-size: 9.8px;
+    font-weight: 700;
+    color: #0F172A;
+    display: block;
+  }
+  .kpi .sub {
+    font-size: 8.8px;
+    color: #64748B;
+  }
+
+  .highlight-box {
+    background: #EEF2FF;
+    border: 1px solid #C7D2FE;
+    border-radius: 10px;
+    padding: 9px 12px;
+    margin-top: 8px;
+    font-size: 10.2px;
+    color: #1E293B;
+  }
+  .highlight-box strong { color: #3730A3; }
+
+  .foot-meta {
+    margin-top: 10px;
+    padding-top: 7px;
+    border-top: 1px solid #E2E8F0;
+    display: flex;
+    justify-content: space-between;
+    font-size: 9.3px;
+    color: #64748B;
+  }
+</style>
+</head>
+<body>
+
+<!-- ==================== PAGE 1 : 설계 내용 ==================== -->
+<section class="page">
+  <div class="page-top">
+    <span><strong>2026년 「말하는 대로, 바이브 코딩 페스타」</strong> 출품 설명자료</span>
+    <span>1 / 4</span>
+  </div>
+
+  <div class="hero">
+    <div class="hero-top">
+      <span class="pill">행정혁신 · 업무 현장 문제 해결</span>
+      <span class="pill-soft">배포 구분: Local · 단일 실행 파일 (v3.5)</span>
+    </div>
+    <h1>머지부스터 (Merge Booster) — 행정 엑셀 안전 자동 취합기</h1>
+    <p>사내 DRM·복합 병합 양식이 적용된 다수의 부서·기관 회신 엑셀을 <b>원본 손상·행 밀림·수식 훼손 없이</b> 한 번에 취합하는 C# 기반 단일 실행 프로그램</p>
+  </div>
+
+  <div class="ch-title"><span class="ch-num">1장</span>문제 인식 및 시스템 설계 내용</div>
+
+  <h3>1. 행정 현장의 문제 인식 (왜 해결해야 하는가?)</h3>
+  <p style="margin-bottom:6px; color:#334155;">공공·행정 현장에서는 비상연락망, 현황 조사, 시설·안전 점검표 등 공통 엑셀 양식을 여러 소속기관·부서에 배포해 취합하는 업무가 반복됩니다. 현장에서 실제로 겪는 5가지 핵심 문제를 분석해 설계 출발점으로 삼았습니다.</p>
+  <table>
+    <thead>
+      <tr><th style="width:20%;">현장 문제 유형</th><th style="width:42%;">실무에서 발생하는 구체적 사고·불편</th><th style="width:38%;">머지부스터의 설계 해법</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><b>① 행 밀림 · 양식 변형</b></td>
+        <td>회신 기관마다 제목 행을 추가·삭제하거나 열 순서·순번(1,2,3)을 바꿔 단순 복붙 시 엉뚱한 행에 덮어쓰기 발생</td>
+        <td><span class="tag-blue">머리글 이름 기반 열 매칭</span> + 단독·조합 기준열 자동 탐지 + 순번 열 자동 보호</td>
+      </tr>
+      <tr>
+        <td><b>② 복합 병합 머리글</b></td>
+        <td><code>4~6행</code> 세로 병합이나 다단 병합(<code>2026년 &gt; 계/남/여</code>) 머리글에서 값 배열만 읽으면 하위 병합 행을 빈 데이터 행으로 오인</td>
+        <td>Excel <code>MergeArea</code>를 읽어 <span class="tag-blue">HeaderMergeMap</span>으로 병합 머리글 전체 블록 보호</td>
+      </tr>
+      <tr>
+        <td><b>③ 원본·수식 훼손 및 샘플값 혼재</b></td>
+        <td>원본에 이미 입력된 값·수식(<code>=SUM</code>)을 덮어쓰거나, 양식 예시값(<code>박oo(6)</code>, <code>010-0000-0000</code>)을 실제 값으로 착각</td>
+        <td>기본 <span class="tag-blue">빈 칸만 채우기</span> + 수식 칸 2중 보호 + 샘플값 행 자동 감지 및 실데이터 교체</td>
+      </tr>
+      <tr>
+        <td><b>④ 사내 DRM 보안 제약</b></td>
+        <td>업무망 DRM 암호화 엑셀은 클라우드 AI·웹 서비스·일반 Python 라이브러리로 열리지 않아 자동화 불가</td>
+        <td>로컬 PC의 <span class="tag-blue">Microsoft Excel COM 직접 연동</span>으로 외부 유출 없이 DRM 파일 완벽 처리</td>
+      </tr>
+      <tr>
+        <td><b>⑤ 출처 추적·복구 불가</b></td>
+        <td>다수 기관이 같은 셀을 다르게 수정 시 충돌 파악과 출처(어느 파일·언제) 추적, 잘못 반영 시 원복이 어려움</td>
+        <td><span class="tag-blue">반영 전 미리보기</span> + 충돌 정책 3종 + 음영·출처 메모 + 보고서(<code>.xlsx</code>) + 자동 백업(10개)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>2. 시스템 아키텍처 및 안전 취합 파이프라인</h3>
+  <div class="flow">
+    <div class="flow-step">
+      <span class="st-k">STEP 1</span>
+      <span class="st-t">사전 분석·백업</span>
+      <span class="st-d">원본 잠금 확인<br>자동 백업 생성<br>(최근 10개 유지)</span>
+    </div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-step">
+      <span class="st-k">STEP 2</span>
+      <span class="st-t">양식 자동 인식</span>
+      <span class="st-d">HeaderMergeMap<br>병합 머리글·기준열<br>순번·샘플값 탐지</span>
+    </div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-step">
+      <span class="st-k">STEP 3</span>
+      <span class="st-t">메모리 비교·충돌</span>
+      <span class="st-d">행·열 자동 정렬<br>공백/숫자 비교규칙<br>충돌 정책 판별</span>
+    </div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-step">
+      <span class="st-k">STEP 4</span>
+      <span class="st-t">미리보기 승인</span>
+      <span class="st-d">Excel 임시 종료<br>표/목록 검토·제외<br>사용자 최종 승인</span>
+    </div>
+    <div class="flow-arrow">→</div>
+    <div class="flow-step">
+      <span class="st-k">STEP 5</span>
+      <span class="st-t">안전 반영·보고</span>
+      <span class="st-d">4중 LiveCellRefusal<br>음영·출처 메모 기록<br>대시보드·보고서 출력</span>
+    </div>
+  </div>
+
+  <h3>3. 핵심 모듈 설계 및 기술 스택 선택 근거</h3>
+  <div class="grid-2" style="margin-bottom:6px;">
+    <div class="card" style="margin-bottom:0;">
+      <b style="color:#0F172A; font-size:10.6px;">핵심 소프트웨어 모듈 (C# .NET Framework 4)</b>
+      <ul class="bullet-list" style="margin-top:4px;">
+        <li><b>LayoutDetector / HeaderMergeMap</b>: 병합 머리글(세로·다단), 단독/조합 기준열, 세로 병합 키 이어받기(<code>KeyFillDown</code>), 순번·샘플값 자동 탐지</li>
+        <li><b>ExcelDiffEngine</b>: 메모리 사전 비교, 충돌 처리(마지막·최초·팝업), 반영 직전 4중 안전검증(<code>LiveCellRefusal</code>), 셀 단위 보고서 생성</li>
+        <li><b>ExcelSession / ComMessageFilter</b>: 사용자 엑셀과 격리된 숨겨진 Excel 세션 제어(종료 보장) 및 RPC 바쁨(30초) 자동 재시도</li>
+        <li><b>BaseAnalyzer / BackupManager / ManualDialog</b>: 시트 사전 프로파일링, 자동 백업·원클릭 복원, 오프라인 4탭 내장 매뉴얼</li>
+      </ul>
+    </div>
+    <div class="card" style="margin-bottom:0;">
+      <b style="color:#0F172A; font-size:10.6px;">왜 C# 단일 EXE + Excel COM 구조를 선택했는가?</b>
+      <ul class="bullet-list" style="margin-top:4px;">
+        <li><b>무설치 단일 배포</b>: Windows 기본 .NET 4만 사용해 별도 Python·라이브러리 설치 없이 <code>MergeBooster.exe</code> 1개(약 720KB)로 즉시 실행</li>
+        <li><b>폐쇄망·DRM 완벽 대응</b>: 외부 서버 전송 없이 로컬 Excel COM으로 열기·저장해 기관 문서보안 정책 100% 준수</li>
+        <li><b>서식·수식 무손실</b>: 엑셀 파일을 재조립하지 않고 변경된 빈 칸만 정확히 기록해 원본 셀 서식·병합·테두리·수식을 그대로 보존</li>
+        <li><b>리소스 완전 내장</b>: 아이콘·로켓 그래픽·사용방법 매뉴얼·버전 메타데이터(<code>v3.5.0.0</code>)를 실행 파일에 내장</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ==================== PAGE 2 : 동작 화면 설명 ① ==================== -->
+<section class="page">
+  <div class="page-top">
+    <span><strong>머지부스터 (Merge Booster) v3.5</strong> · 동작 화면 설명 ①</span>
+    <span>2 / 4</span>
+  </div>
+
+  <div class="ch-title"><span class="ch-num">2장</span>동작 화면 설명 ① — 메인 화면 및 기준파일 사전 분석</div>
+
+  <h3>1. 심플한 메인 화면 (기본 접힘 UI &amp; 세부 옵션 확장)</h3>
+  <div class="grid-2" style="align-items:start;">
+    <div class="shot-box">
+      <img src="assets/ui_main.png" alt="메인 화면 기본 접힘 상태" style="max-height:282px;">
+      <div class="shot-cap">[그림 1] 기본 실행 화면 (심플 접힘 모드 · 744×588)</div>
+      <div class="shot-sub">필수 1·2번 카드와 실행 버튼만 노출해 초보자도 한눈에 사용</div>
+    </div>
+    <div class="shot-box">
+      <img src="assets/ui_main_expanded.png" alt="메인 화면 확장 상태" style="max-height:282px;">
+      <div class="shot-cap">[그림 2] 세부 옵션 · 터미널 로그 확장 화면</div>
+      <div class="shot-sub">[열기 ▾] 클릭 시 전체 옵션과 실시간 로그 창 즉시 확장</div>
+    </div>
+  </div>
+  <div class="card">
+    <ul class="bullet-list">
+      <li><b>직관적 파일 입력 &amp; 안전장치</b>: 1번(원본)·2번(수정본) 카드 모두 탐색기 <b>드래그 앤 드롭</b>을 지원하며, 원본 파일이 수정본 목록에 실수로 포함되면 자동 제외합니다. <b>[▲ 위로] / [▼ 아래로]</b> 버튼으로 순차 취합 순서를 바로 조정합니다.</li>
+      <li><b>접기/펼치기 심플 UI</b>: 3번 세부 옵션과 하단 터미널 로그는 기본 접힘 상태로 두고, 접힌 상태에서도 우측에 현재 설정 요약(<code>빈 칸만 채우기 · 전체 시트 · 자동 백업 · 미리보기</code>)을 표시합니다. 오류 발생 시에는 로그 창이 <b>자동으로 펼쳐져</b> 원인을 즉시 안내합니다.</li>
+      <li><b>우측 상단 내장 매뉴얼</b>: <b>[사용방법]</b> 버튼(또는 단축키 <b>F1</b>)으로 오프라인 환경에서도 바로 열람 가능한 4탭 매뉴얼을 제공합니다.</li>
+    </ul>
+  </div>
+
+  <h3>2. 기준파일 사전 분석 대시보드 ([기준파일 분석] 버튼)</h3>
+  <div class="shot-box" style="margin-bottom:8px;">
+    <img src="assets/ui_base_dashboard.png" alt="기준파일 대시보드" style="max-height:315px;">
+    <div class="shot-cap">[그림 3] 기준파일 분석 대시보드 — 시트별 구조 · 기준열 품질 · 열별 채움률 사전 점검</div>
+  </div>
+  <div class="card" style="margin-bottom:0;">
+    <ul class="bullet-list">
+      <li><b>취합 전 리스크 사전 차단</b>: 시트 수, 데이터 행, 채울 빈 칸, 수식 칸, 샘플값 행, <b>기준열 확인 필요 시트</b>를 상단 6개 KPI 카드로 한눈에 진단합니다.</li>
+      <li><b>시트별 기준열·머리글 간편 제어</b>: 자동 인식된 머리글(예: <code>머리글 4~6행 (자동)</code>)과 기준열(<code>A</code>, <code>A+B</code> 등)을 확인하고, 표의 '기준' 체크 칸이나 열 머리글을 클릭해 시트마다 복수 조합 기준열 또는 <b>기준열 없음(같은 위치)</b>으로 손쉽게 변경할 수 있습니다.</li>
+      <li><b>반영 방식 즉시 전환</b>: 하단에서 <b>빈 칸만 채우기</b>(원본 보호)와 <b>변경값도 업데이트</b> 모드를 선택해 메인 설정에 바로 반영합니다.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ==================== PAGE 3 : 동작 화면 설명 ② ==================== -->
+<section class="page">
+  <div class="page-top">
+    <span><strong>머지부스터 (Merge Booster) v3.5</strong> · 동작 화면 설명 ②</span>
+    <span>3 / 4</span>
+  </div>
+
+  <div class="ch-title"><span class="ch-num">3장</span>동작 화면 설명 ② — 반영 전 미리보기 · 결과 대시보드 · 내장 매뉴얼</div>
+
+  <h3>1. 반영 전 미리보기 창 (원본 쓰기 전 최종 검토 및 선별 반영)</h3>
+  <div class="shot-box" style="margin-bottom:8px;">
+    <img src="assets/ui_preview_big.png" alt="반영 전 미리보기 화면" style="max-height:295px;">
+    <div class="shot-cap">[그림 4] 반영 전 미리보기 — 실제 엑셀 표 형태로 변경 예정·충돌 셀을 사전 검토</div>
+  </div>
+  <div class="card">
+    <ul class="bullet-list">
+      <li><b>원본 무변경 상태 검토</b>: 1단계 분석이 끝난 뒤 원본에 쓰기 전에 미리보기 창을 띄우며, 검토 중에는 백그라운드 Excel을 일시 종료해 장시간 검토해도 파일 잠금이나 충돌이 발생하지 않습니다.</li>
+      <li><b>색상 구분 및 개별 선택/제외</b>: 반영 예정(노랑)·새 행(초록)·충돌 덮어씀(주황)·제외(회색)로 구분되며, 표에서 셀을 더블클릭(또는 스페이스)하거나 하단 묶음 버튼으로 원하는 항목만 선별 반영할 수 있습니다.</li>
+      <li><b>이전/다음 변경 빠른 이동</b>: 수백 행의 큰 표에서도 <b>[◀ 이전 변경] / [다음 변경 ▶]</b>과 <b>[목록 보기]</b> 탭으로 변경 지점만 빠르게 점프해 확인합니다.</li>
+    </ul>
+  </div>
+
+  <h3>2. 취합 결과 대시보드 &amp; 오프라인 내장 사용방법 매뉴얼</h3>
+  <div class="grid-2" style="align-items:start;">
+    <div class="shot-box">
+      <img src="assets/ui_dashboard_ok.png" alt="취합 결과 대시보드" style="max-height:255px;">
+      <div class="shot-cap">[그림 5] 취합 결과 대시보드</div>
+      <div class="shot-sub">KPI 5종 · 긴 파일명 자동 가독성 조절 · 시트 인식 요약</div>
+    </div>
+    <div class="shot-box">
+      <img src="assets/ui_manual.png" alt="내장 사용방법 창" style="max-height:255px;">
+      <div class="shot-cap">[그림 6] 우측 상단 내장 사용방법 창 (F1)</div>
+      <div class="shot-sub">빠른 시작 · 자동 인식 · 옵션 · 복원/문제해결 4개 탭</div>
+    </div>
+  </div>
+  <div class="card" style="margin-bottom:0;">
+    <ul class="bullet-list">
+      <li><b>한눈에 보는 결과 요약</b>: 채운 칸·원본 보호(값/수식)·충돌·원본에 없는 행·기준 불일치 행을 5개 KPI 카드로 집계하고, 하단 <b>시트 인식</b> 카드에 실제 인식된 병합 머리글과 기준열(예: <code>머리글 4~6행 · 기준열 B(입주기관명) + C(업무명)</code>)을 표시합니다.</li>
+      <li><b>긴 파일명 자동 가독성 조절</b>: 행정 파일 특성상 긴 기관명·기준일이 붙은 파일명도 <code>FileBarsChart</code>가 글자 크기를 자동 조절(<code>9pt → 6.5pt</code>)하고 마우스 호버 툴팁을 제공해 어느 기관에서 몇 칸이 반영됐는지 정확히 판독됩니다.</li>
+      <li><b>원클릭 보고서 및 백업 정보</b>: 하단 <b>[변경 내역 보고서 열기]</b>로 셀 단위 변경·충돌·건너뜀 내역(<code>_취합내역.xlsx</code>)과 자동 생성된 백업 파일명을 즉시 확인합니다.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ==================== PAGE 4 : 정리 ==================== -->
+<section class="page">
+  <div class="page-top">
+    <span><strong>머지부스터 (Merge Booster) v3.5</strong> · 정리 및 확산 계획</span>
+    <span>4 / 4</span>
+  </div>
+
+  <div class="ch-title"><span class="ch-num">4장</span>정리 — 실무 검증 · 업무 개선 효과 · 확산 가능성</div>
+
+  <h3>1. 실무 검증 및 기술적 완성도</h3>
+  <div class="kpi-grid">
+    <div class="kpi">
+      <span class="num">67 / 67</span>
+      <span class="lbl">자동화 테스트 통과</span>
+      <span class="sub">양식인식·원본보호·대시보드 실패 0건</span>
+    </div>
+    <div class="kpi">
+      <span class="num">363칸</span>
+      <span class="lbl">실제 DRM 양식 검증</span>
+      <span class="sub">비상연락망(4~6행 병합) 무오류 반영</span>
+    </div>
+    <div class="kpi">
+      <span class="num">4중 보호</span>
+      <span class="lbl">반영 직전 안전검증</span>
+      <span class="sub">수식·기존값·병합내부·동시변경 차단</span>
+    </div>
+    <div class="kpi">
+      <span class="num">단일 EXE</span>
+      <span class="lbl">무설치 즉시 배포</span>
+      <span class="sub">약 720KB · 아이콘·매뉴얼 내장</span>
+    </div>
+  </div>
+  <div class="card">
+    <ul class="bullet-list">
+      <li><b>실제 행정 데이터 적용 검증</b>: 사내 DRM이 적용되고 <code>4~6행</code> 세로 병합 머리글과 <code>입주기관명 + 업무명</code> 조합 기준열을 가진 실제 입주기관 비상연락망 회신 파일(지식재산처·기상청 등)을 대상으로 취합을 검증해, 원본 보호·샘플값 교체·363개 빈 칸 자동 반영 및 <code>_취합내역.xlsx</code> 보고서 생성을 확인했습니다.</li>
+      <li><b>운영 안정성 확보</b>: 숨겨진 독립 Excel 프로세스 강제 정리(좀비 프로세스 방지), COM 바쁨 상태 30초 자동 재시도, 취합 직전 자동 백업(최근 10개 로테이션) 및 원클릭 복원으로 실무 장애 위험을 최소화했습니다.</li>
+    </ul>
+  </div>
+
+  <h3>2. 행정업무 개선 효과 (Before vs After)</h3>
+  <table>
+    <thead>
+      <tr><th style="width:18%;">평가 항목</th><th style="width:39%;">개선 전 (기존 수작업 취합)</th><th style="width:43%;">개선 후 (머지부스터 v3.5 적용)</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><b>취합 소요 시간</b></td>
+        <td>기관별 파일 열기 → 행·열 대조 → 수작업 복사·붙여넣기 (다수 기관 기준 30분~수 시간 소요)</td>
+        <td><span class="tag-green">드래그 앤 드롭 1회 → 수십 초~1분대 완료</span> (미리보기 확인 포함)</td>
+      </tr>
+      <tr>
+        <td><b>정확성 · 무결성</b></td>
+        <td>제목 행 변동·순번 변경으로 행 밀림 오입력, 기존 값·합계 수식 덮어쓰기 빈발</td>
+        <td><span class="tag-green">병합 머리글·조합 기준열 자동 정렬</span> + 원본 값·수식·순번·병합셀 자동 보호</td>
+      </tr>
+      <tr>
+        <td><b>이력 관리 · 복구</b></td>
+        <td>어느 기관이 언제 수정했는지 추적 불가, 실수 시 처음부터 재작업</td>
+        <td><span class="tag-green">파스텔 음영·출처 메모 + 셀 단위 보고서(.xlsx)</span> + 자동 백업 원클릭 복원</td>
+      </tr>
+      <tr>
+        <td><b>보안 · 접근성</b></td>
+        <td>DRM 암호화 파일은 웹 도구·외부 AI 업로드 불가, 비개발자는 스크립트 실행 어려움</td>
+        <td><span class="tag-green">로컬 Excel 연동으로 DRM 완벽 지원</span> + 단일 EXE·내장 매뉴얼로 누구나 즉시 사용</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>3. 타 부서·기관 확산 가능성 및 향후 고도화 계획</h3>
+  <div class="grid-2" style="margin-bottom:8px;">
+    <div class="card" style="margin-bottom:0;">
+      <b style="color:#0F172A; font-size:10.6px;">범용 확산 가능성 (타 업무·부서 적용)</b>
+      <ul class="bullet-list" style="margin-top:4px;">
+        <li><b>서식 비종속 범용성</b>: 특정 양식 코드를 하드코딩하지 않고 시트 구조를 자동 분석하므로 <b>비상연락망, 통계·현황 조사, 재난안전·시설 점검표, 예산·인사·교육 명단</b> 등 모든 엑셀 취합에 즉시 적용 가능합니다.</li>
+        <li><b>제로 비용 배포</b>: 서버 구축이나 관리자 권한 설치 없이 메신저·업무망 게시판으로 <code>MergeBooster.exe</code> 1개만 공유하면 행안부·소속기관·지자체 누구나 바로 활용할 수 있습니다.</li>
+      </ul>
+    </div>
+    <div class="card" style="margin-bottom:0;">
+      <b style="color:#0F172A; font-size:10.6px;">향후 고도화 로드맵</b>
+      <ul class="bullet-list" style="margin-top:4px;">
+        <li><b>신규 행 선택 추가 옵션</b>: 현재 안전을 위해 차단한 '원본에 없는 행'도 미리보기에서 사용자가 선택한 행에 한해 하단에 안전 추가할 수 있는 옵션 확장</li>
+        <li><b>취합 프로파일 저장</b>: 정기 반복 조사(월간·분기) 시 시트별 기준열·제외 열 설정을 프로파일로 저장·재사용하는 기능 추가</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="highlight-box">
+    <strong>제출 및 실행 정보 요약</strong><br>
+    • <b>GitHub 저장소</b>: https://github.com/2025aisharelab-T/MergeBooster &nbsp;|&nbsp; <b>배포 주소 구분</b>: Local (로컬 단일 실행 프로그램)<br>
+    • <b>실행 파일 위치</b>: 저장소 내 <code>MergeBooster/MergeBooster.exe</code> (Windows 10/11 · .NET 4 · Microsoft Excel 환경에서 더블클릭 즉시 실행)<br>
+    • <b>상세 안내</b>: 실행 환경·설치 및 실행 방법·빌드·테스트 절차는 저장소 루트 <code>README.md</code> 및 프로그램 우측 상단 <b>[사용방법(F1)]</b>에 기재
+  </div>
+
+  <div class="foot-meta">
+    <span>2026년 「말하는 대로, 바이브 코딩 페스타」 출품 설명자료</span>
+    <span>머지부스터 (Merge Booster) v3.5</span>
+  </div>
+</section>
+
+</body>
+</html>
