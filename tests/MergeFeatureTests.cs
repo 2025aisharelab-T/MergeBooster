@@ -615,6 +615,11 @@ namespace ExcelDiffAggregator.Tests
             {
                 Capture(form, Path.Combine(outDir, "ui_main.png"));
             }
+            using (MainForm form = new MainForm())
+            {
+                form.SetExpanded(true, true);
+                Capture(form, Path.Combine(outDir, "ui_main_expanded.png"));
+            }
 
             List<ChangeItem> sample = new List<ChangeItem>();
             string[,] rows = {

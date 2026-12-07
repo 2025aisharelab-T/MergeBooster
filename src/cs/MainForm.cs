@@ -477,14 +477,25 @@ namespace ExcelDiffAggregator
                 // Title bar background, following the panel's rounded top corners
                 int d = Math.Max(1, SoftGraphics.Px(BorderRadius) * 2);
                 int titleHeight = SoftGraphics.Px(34);
-                using (GraphicsPath titlePath = new GraphicsPath())
-                using (SolidBrush titleBrush = new SolidBrush(ColorTranslator.FromHtml("#1E293B")))
+                if (this.Height <= SoftGraphics.Px(42))
                 {
-                    titlePath.AddArc(rect.X, rect.Y, d, d, 180, 90);
-                    titlePath.AddArc(rect.Right - d, rect.Y, d, d, 270, 90);
-                    titlePath.AddLine(rect.Right, rect.Y + titleHeight, rect.X, rect.Y + titleHeight);
-                    titlePath.CloseFigure();
-                    g.FillPath(titleBrush, titlePath);
+                    using (SolidBrush titleBrush = new SolidBrush(ColorTranslator.FromHtml("#1E293B")))
+                    {
+                        g.FillPath(titleBrush, path);
+                    }
+                    titleHeight = this.Height;
+                }
+                else
+                {
+                    using (GraphicsPath titlePath = new GraphicsPath())
+                    using (SolidBrush titleBrush = new SolidBrush(ColorTranslator.FromHtml("#1E293B")))
+                    {
+                        titlePath.AddArc(rect.X, rect.Y, d, d, 180, 90);
+                        titlePath.AddArc(rect.Right - d, rect.Y, d, d, 270, 90);
+                        titlePath.AddLine(rect.Right, rect.Y + titleHeight, rect.X, rect.Y + titleHeight);
+                        titlePath.CloseFigure();
+                        g.FillPath(titleBrush, titlePath);
+                    }
                 }
 
                 // macOS Traffic Lights
@@ -862,10 +873,23 @@ namespace ExcelDiffAggregator
         private SoftButton btnRun;
         private SoftButton btnReset;
         private SoftButton btnClearBoth;
+        private SoftPanel grpOpts;
+        private SoftButton btnToggleOpts;
+        private Label lblOptsSummary;
+        private Control[] optsBodyControls;
+        private bool optsExpanded = false;
+        private SoftTerminalPanel pnlConsole;
+        private SoftButton btnToggleLog;
+        private bool logExpanded = false;
         private TextBox txtLog;
         private SoftProgressBar progressBar;
         private BackgroundWorker worker;
         private BackgroundWorker resetWorker;
+
+        private const int OptsCollapsedHeight = 46;
+        private const int OptsExpandedHeight = 324;
+        private const int LogCollapsedHeight = 36;
+        private const int LogExpandedHeight = 132;
 
         public MainForm()
         {
@@ -897,7 +921,7 @@ namespace ExcelDiffAggregator
             this.AutoScaleDimensions = new SizeF(96F, 96F);
             this.AutoScaleMode = AutoScaleMode.Dpi;
             this.Text = "머지부스터 (Merge Booster)";
-            this.ClientSize = new Size(744, 964);
+            this.ClientSize = new Size(744, 588);
             this.FormBorderStyle = FormBorderStyle.FixedSingle; // 창 크기 고정 원복!
             this.MaximizeBox = false;                       // 최대화 버튼 비활성화 원복!
             this.StartPosition = FormStartPosition.CenterScreen;
@@ -1200,9 +1224,39 @@ namespace ExcelDiffAggregator
             grpMod.Controls.AddRange(new Control[] { lblGrp2Title, lblGrp2Warning, pnlLstMod, btnAddMod, btnOpenMod, btnRemoveMod });
             this.Controls.Add(grpMod);
 
-            // Group 3: Options Card
-            SoftPanel grpOpts = createCard(378, 324);
+            // Group 3: Options Card (collapsible, collapsed by default for a clean main view)
+            grpOpts = createCard(378, OptsCollapsedHeight);
             Label lblGrp3Title = createCardTitle("3. 취합 및 비교 세부 옵션");
+            lblGrp3Title.Cursor = Cursors.Hand;
+            lblGrp3Title.Click += (s, e) => ToggleOptions();
+
+            lblOptsSummary = new Label
+            {
+                Text = "",
+                Font = new Font("맑은 고딕", 8.5F, FontStyle.Regular),
+                ForeColor = colTextMuted,
+                Location = new Point(214, 15),
+                Size = new Size(364, 18),
+                TextAlign = ContentAlignment.MiddleRight,
+                AutoEllipsis = true,
+                Cursor = Cursors.Hand
+            };
+            lblOptsSummary.Click += (s, e) => ToggleOptions();
+
+            btnToggleOpts = new SoftButton
+            {
+                Text = "열기 ▾",
+                Location = new Point(588, 9),
+                Size = new Size(88, 28),
+                BorderRadius = 9,
+                NormalColor = colSecondaryBg,
+                HoverColor = colSecondaryHover,
+                BorderColor = colSecondaryBorder,
+                BorderThickness = 1,
+                ForeColor = colSecondaryText,
+                Font = new Font("맑은 고딕", 8.5F, FontStyle.Bold)
+            };
+            btnToggleOpts.Click += (s, e) => ToggleOptions();
 
             // Row 1: sheet name and conflict policy
             Label lblSheet = new Label { Text = "비교 시트", Location = new Point(20, 50), AutoSize = true, Font = new Font("맑은 고딕", 9F, FontStyle.Regular), ForeColor = colTextMuted };
@@ -1405,25 +1459,39 @@ namespace ExcelDiffAggregator
             {
                 lblKeyHelp.Text = rdoUpdate.Checked ? helpOverwrite : helpFill;
                 lblKeyHelp.ForeColor = rdoUpdate.Checked ? Color.FromArgb(180, 83, 9) : colTextMuted;
+                UpdateOptsSummary();
             };
+            txtSheetName.TextChanged += (s, e) => UpdateOptsSummary();
+            cboConflictPolicy.SelectedIndexChanged += (s, e) => UpdateOptsSummary();
+            chkAutoBackup.CheckedChanged += (s, e) => UpdateOptsSummary();
+            chkPreview.CheckedChanged += (s, e) => UpdateOptsSummary();
+            txtKeyColumns.TextChanged += (s, e) => UpdateOptsSummary();
+            numHeaderRow.ValueChanged += (s, e) => UpdateOptsSummary();
 
-            grpOpts.Controls.AddRange(new Control[] {
-                lblGrp3Title, lblSheet, pnlTxtSheet, lblConflict, cboConflictPolicy,
+            optsBodyControls = new Control[] {
+                lblSheet, pnlTxtSheet, lblConflict, cboConflictPolicy,
                 chkHighlight, yellowChip, mintChip, blueChip, pinkChip, purpleChip,
                 chkComment, chkAutoBackup,
                 chkProtectFormulas, chkPreview, chkReport, lblFillMode, pnlFillMode,
                 lblRules, chkIgnoreSpace, chkIgnoreCase, chkCompareNumbers, numTolerance,
                 lblKey, pnlTxtKey, lblExclude, pnlTxtExclude, lblHeaderRow, numHeaderRow,
                 lblKeyHelp
-            });
+            };
+            foreach (Control c in optsBodyControls) c.Visible = false;
+
+            grpOpts.Controls.Add(lblGrp3Title);
+            grpOpts.Controls.Add(lblOptsSummary);
+            grpOpts.Controls.Add(btnToggleOpts);
+            grpOpts.Controls.AddRange(optsBodyControls);
             this.Controls.Add(grpOpts);
+            UpdateOptsSummary();
 
             // Primary Soft Action Button
             btnRun = new SoftButton
             {
                 Text = "선택한 수정본 파일(들) 순차 취합 실행",
                 ButtonImage = null,
-                Location = new Point(24, 714),
+                Location = new Point(24, 436),
                 Size = new Size(360, 44),
                 BorderRadius = 22,
                 NormalColor = colPrimary,
@@ -1439,7 +1507,7 @@ namespace ExcelDiffAggregator
             {
                 Text = "원본 메모 & 음영 일괄 제거",
                 ButtonImage = null,
-                Location = new Point(392, 714),
+                Location = new Point(392, 436),
                 Size = new Size(212, 44),
                 BorderRadius = 22,
                 NormalColor = colDangerBg,
@@ -1457,7 +1525,7 @@ namespace ExcelDiffAggregator
             {
                 Text = "전체 비우기",
                 ButtonImage = null,
-                Location = new Point(612, 714),
+                Location = new Point(612, 436),
                 Size = new Size(108, 44),
                 BorderRadius = 22,
                 NormalColor = colSecondaryBg,
@@ -1479,21 +1547,37 @@ namespace ExcelDiffAggregator
             // Progress: always visible (grey while idle) so the layout does not jump when a job starts
             progressBar = new SoftProgressBar
             {
-                Location = new Point(24, 770),
+                Location = new Point(24, 492),
                 Size = new Size(696, 28),
                 Font = new Font("맑은 고딕", 9F, FontStyle.Regular)
             };
             progressBar.SetProgress(ProgressState.Idle, 0, "대기 중");
             this.Controls.Add(progressBar);
 
-            // macOS Terminal Panel (#0F172A Slate-900 Dark Terminal)
-            SoftTerminalPanel pnlConsole = new SoftTerminalPanel
+            // macOS Terminal Panel (#0F172A Slate-900 Dark Terminal, collapsible below status bar)
+            pnlConsole = new SoftTerminalPanel
             {
-                Location = new Point(24, 808),
-                Size = new Size(696, 132),
+                Location = new Point(24, 530),
+                Size = new Size(696, LogCollapsedHeight),
                 BorderRadius = 14,
                 BackColor = colConsoleBg
             };
+
+            btnToggleLog = new SoftButton
+            {
+                Text = "열기 ▾",
+                Location = new Point(596, 6),
+                Size = new Size(86, 24),
+                BorderRadius = 8,
+                NormalColor = ColorTranslator.FromHtml("#334155"),
+                HoverColor = ColorTranslator.FromHtml("#475569"),
+                BorderColor = ColorTranslator.FromHtml("#475569"),
+                BorderThickness = 1,
+                ForeColor = ColorTranslator.FromHtml("#E2E8F0"),
+                Font = new Font("맑은 고딕", 8.5F, FontStyle.Bold)
+            };
+            btnToggleLog.Click += (s, e) => ToggleConsole();
+            pnlConsole.Controls.Add(btnToggleLog);
 
             txtLog = new TextBox
             {
@@ -1502,6 +1586,7 @@ namespace ExcelDiffAggregator
                 Multiline = true,
                 ScrollBars = ScrollBars.Vertical,
                 ReadOnly = true,
+                Visible = false,
                 BackColor = colConsoleBg,
                 ForeColor = colConsoleFg,
                 Font = new Font("Consolas", 9.5F, FontStyle.Regular),
@@ -1541,6 +1626,69 @@ namespace ExcelDiffAggregator
             {
                 dlg.ShowDialog(this);
             }
+        }
+
+        private void ToggleOptions()
+        {
+            optsExpanded = !optsExpanded;
+            ApplyCollapsibleLayout();
+        }
+
+        private void ToggleConsole()
+        {
+            logExpanded = !logExpanded;
+            ApplyCollapsibleLayout();
+        }
+
+        internal void SetExpanded(bool options, bool console)
+        {
+            optsExpanded = options;
+            logExpanded = console;
+            ApplyCollapsibleLayout();
+        }
+
+        private void ApplyCollapsibleLayout()
+        {
+            this.SuspendLayout();
+            grpOpts.Height = optsExpanded ? SoftGraphics.Px(OptsExpandedHeight) : SoftGraphics.Px(OptsCollapsedHeight);
+            foreach (Control c in optsBodyControls) c.Visible = optsExpanded;
+            lblOptsSummary.Visible = !optsExpanded;
+            btnToggleOpts.Text = optsExpanded ? "닫기 ▴" : "열기 ▾";
+
+            int btnTop = grpOpts.Bottom + SoftGraphics.Px(12);
+            btnRun.Top = btnTop;
+            btnReset.Top = btnTop;
+            btnClearBoth.Top = btnTop;
+
+            progressBar.Top = btnRun.Bottom + SoftGraphics.Px(12);
+
+            pnlConsole.Top = progressBar.Bottom + SoftGraphics.Px(10);
+            pnlConsole.Height = logExpanded ? SoftGraphics.Px(LogExpandedHeight) : SoftGraphics.Px(LogCollapsedHeight);
+            txtLog.Visible = logExpanded;
+            btnToggleLog.Text = logExpanded ? "닫기 ▴" : "열기 ▾";
+            pnlConsole.Invalidate();
+
+            this.ClientSize = new Size(this.ClientSize.Width, pnlConsole.Bottom + SoftGraphics.Px(22));
+            this.ResumeLayout(true);
+            if (logExpanded)
+            {
+                txtLog.SelectionStart = txtLog.TextLength;
+                txtLog.ScrollToCaret();
+            }
+        }
+
+        private void UpdateOptsSummary()
+        {
+            if (lblOptsSummary == null) return;
+            List<string> parts = new List<string>();
+            parts.Add(rdoUpdate.Checked ? "변경값도 업데이트" : "빈 칸만 채우기");
+            string sheet = txtSheetName.Text.Trim();
+            parts.Add(string.IsNullOrEmpty(sheet) || sheet == "(전체 시트 자동 인식)" ? "전체 시트" : sheet);
+            if (chkAutoBackup.Checked) parts.Add("자동 백업");
+            if (chkPreview.Checked) parts.Add("미리보기");
+            if (!string.IsNullOrEmpty(txtKeyColumns.Text.Trim())) parts.Add("키:" + txtKeyColumns.Text.Trim());
+            if ((int)numHeaderRow.Value > 0) parts.Add("머리글:" + (int)numHeaderRow.Value + "행");
+            lblOptsSummary.Text = string.Join(" · ", parts.ToArray());
         }
 
         // Closing mid-run is what people do when they cannot tell whether the program is still working
